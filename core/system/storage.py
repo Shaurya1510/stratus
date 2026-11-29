@@ -254,8 +254,27 @@ def validate_server_storage(root: Path) -> None:
     config = json.loads(config_path.read_text(encoding="utf-8"))
     expected = config.get("storage_uuid")
     if expected in {None, "", "custom"}: return
-    result = subprocess.run(["findmnt", "--json", "--target", str(root), "--output", "UUID,TARGET"], capture_output=True, text=True)
+    result = subprocess.run(["findmnt", "--json", "--target", str(root), "--output", "UUID,TARGET,SOURCE"], capture_output=True, text=True)
     if result.returncode != 0: raise RuntimeError("configured Stratus storage is not mounted")
     filesystems = json.loads(result.stdout).get("filesystems") or []
-    actual = filesystems[0].get("uuid") if filesystems else None
-    if actual != expected: raise RuntimeError(f"storage UUID mismatch: expected {expected}, found {actual or 'none'}")
+    found = _live_mount_uuids(filesystems)
+    if expected not in found:
+        raise RuntimeError(f"storage UUID mismatch: expected {expected}, found {', '.join(found) or 'none'}")
+
+
+def _live_mount_uuids(filesystems: list) -> list[str]:
+    """UUIDs of the mounts on a path, ignoring stale entries.
+
+    When a USB drive drops and reconnects (common in a VM), the kernel gives it
+    a new device name and the old mount can stay stacked on the same folder,
+    with no UUID and a /dev node that no longer exists. findmnt then lists that
+    dead entry first, so only the live entries are compared.
+    """
+    uuids = []
+    for entry in filesystems:
+        uuid = entry.get("uuid")
+        source = entry.get("source") or ""
+        if not uuid: continue
+        if source.startswith("/dev/") and not Path(source).exists(): continue
+        uuids.append(uuid)
+    return uuids

@@ -250,5 +250,79 @@ class ServerRootTests(unittest.TestCase):
         self.assertTrue(root.as_posix().endswith("StratusData/servers/usb-server"))
 
 
+class StorageValidationTests(unittest.TestCase):
+    """The pinned-UUID check run before a server starts."""
+
+    def make_root(self, temp: str, uuid: str = "1E84-5446") -> Path:
+        root = Path(temp) / "StratusData" / "servers" / "demo"
+        (root / "config").mkdir(parents=True)
+        (root / "config" / "storage.json").write_text(json.dumps({"storage_uuid": uuid}), encoding="utf-8")
+        return root
+
+    def findmnt(self, *entries):
+        return lambda command, **kwargs: result(json.dumps({"filesystems": list(entries)}))
+
+    def test_a_stale_mount_stacked_on_the_drive_is_ignored(self):
+        """A USB drive that dropped and came back as sdc leaves the dead sdb1
+        mount listed first, with no UUID; the live drive must still match."""
+        import tempfile
+        stale = {"uuid": None, "target": "/media/shaurya/External", "source": "/dev/sdb1"}
+        live = {"uuid": "1E84-5446", "target": "/media/shaurya/External", "source": "/dev/sdc1"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            with patch.object(subprocess, "run", side_effect=self.findmnt(stale, live)), \
+                 patch.object(Path, "exists", lambda self: str(self) != "/dev/sdb1"):
+                storage.validate_server_storage(root)
+
+    def test_a_dead_device_that_still_reports_a_uuid_does_not_count(self):
+        import tempfile
+        stale = {"uuid": "1E84-5446", "target": "/media/shaurya/External", "source": "/dev/sdb1"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            with patch.object(subprocess, "run", side_effect=self.findmnt(stale)), \
+                 patch.object(Path, "exists", lambda self: str(self) != "/dev/sdb1"):
+                with self.assertRaises(RuntimeError) as caught:
+                    storage.validate_server_storage(root)
+        self.assertIn("found none", str(caught.exception))
+
+    def test_a_different_drive_is_still_refused(self):
+        import tempfile
+        other = {"uuid": "9999-0000", "target": "/media/shaurya/External", "source": "/dev/sdc1"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            with patch.object(subprocess, "run", side_effect=self.findmnt(other)), \
+                 patch.object(Path, "exists", lambda self: True):
+                with self.assertRaises(RuntimeError) as caught:
+                    storage.validate_server_storage(root)
+        self.assertIn("expected 1E84-5446, found 9999-0000", str(caught.exception))
+
+    def test_only_a_stale_mount_means_no_drive(self):
+        import tempfile
+        stale = {"uuid": None, "target": "/media/shaurya/External", "source": "/dev/sdb1"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            with patch.object(subprocess, "run", side_effect=self.findmnt(stale)), \
+                 patch.object(Path, "exists", lambda self: str(self) != "/dev/sdb1"):
+                with self.assertRaises(RuntimeError) as caught:
+                    storage.validate_server_storage(root)
+        self.assertIn("found none", str(caught.exception))
+
+    def test_findmnt_failing_means_not_mounted(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            with patch.object(subprocess, "run", return_value=result("", code=1)):
+                with self.assertRaises(RuntimeError) as caught:
+                    storage.validate_server_storage(root)
+        self.assertIn("not mounted", str(caught.exception))
+
+    def test_an_unpinned_directory_is_not_checked(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp, uuid="custom")
+            with patch.object(subprocess, "run", side_effect=AssertionError("findmnt must not run")):
+                storage.validate_server_storage(root)
+
+
 if __name__ == "__main__":
     unittest.main()

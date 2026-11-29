@@ -183,10 +183,19 @@ if server_configured; then
         storage_config="$server_storage/config/storage.json"
         if [[ -f "$storage_config" ]]; then
             expected_uuid="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('storage_uuid',''))" "$storage_config" 2>/dev/null)"
-            actual_uuid="$(findmnt -no UUID --target "$server_storage" 2>/dev/null || true)"
+            # A drive that dropped and reconnected can leave a dead mount (no
+            # UUID, missing /dev node) stacked on the same folder, so every
+            # live entry is collected rather than only the first line.
+            # JSON is parsed because the plain output drops an empty UUID column.
+            actual_uuid="$(findmnt --json -o UUID,SOURCE --target "$server_storage" 2>/dev/null | python3 -c '
+import json, os, sys
+entries = json.load(sys.stdin).get("filesystems") or []
+live = [e["uuid"] for e in entries if e.get("uuid")
+        and not ((e.get("source") or "").startswith("/dev/") and not os.path.exists(e["source"]))]
+print(" ".join(live))' 2>/dev/null || true)"
             if [[ -z "$expected_uuid" || "$expected_uuid" == "custom" ]]; then
                 check_pass "Storage UUID not pinned (a plain directory was chosen)"
-            elif [[ "$expected_uuid" == "$actual_uuid" ]]; then
+            elif [[ " $actual_uuid " == *" $expected_uuid "* ]]; then
                 check_pass "Storage UUID matches (${expected_uuid:0:12}…)"
             else
                 check_fail "Wrong drive mounted: expected ${expected_uuid:0:12}…, found ${actual_uuid:-none}"
