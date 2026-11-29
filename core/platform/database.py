@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 import threading
@@ -16,6 +17,10 @@ from pathlib import Path
 # Real ids look like "device-1a2b3c4d5e6f"; the pattern is a little wider so
 # older servers keep working.
 DEVICE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+
+
+# Every kind of project the host can run (see core.system.detect).
+RUNTIMES = {"static", "python", "node", "java"}
 
 
 def valid_device_id(value: object) -> bool:
@@ -106,6 +111,10 @@ class Database:
           token TEXT PRIMARY KEY, device_id TEXT NOT NULL, deployment_id TEXT,
           created_at REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS friendships (
+          requester TEXT NOT NULL, addressee TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(requester, addressee)
+        );
         CREATE TABLE IF NOT EXISTS device_key_blobs (
           device_id TEXT PRIMARY KEY, blob TEXT NOT NULL,
           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -123,6 +132,24 @@ class Database:
         except sqlite3.OperationalError: pass
         try: self.conn.execute("ALTER TABLE encrypted_files ADD COLUMN ciphertext_path TEXT")
         except sqlite3.OperationalError: pass
+        # The project pipeline: each request's stages with their timings, the
+        # application it became, and why an application last failed.
+        for table, column in (("deployment_requests", "note TEXT NOT NULL DEFAULT ''"),
+                              ("deployment_requests", "stages TEXT NOT NULL DEFAULT '[]'"),
+                              ("deployment_requests", "deployment_id TEXT"),
+                              ("deployments", "restarts INTEGER NOT NULL DEFAULT 0"),
+                              ("deployments", "memory_mb INTEGER NOT NULL DEFAULT 0"),
+                              ("deployment_requests", "memory_mb INTEGER NOT NULL DEFAULT 0"),
+                              ("deployments", "last_error TEXT NOT NULL DEFAULT ''")):
+            try: self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+            except sqlite3.OperationalError: pass
+        # Limits the owner sets for members: how many may join, how much each
+        # may keep in the Drive, and how much each may upload per day.
+        for column in ("max_members INTEGER NOT NULL DEFAULT 0",
+                       "storage_per_member_mb INTEGER NOT NULL DEFAULT 500",
+                       "daily_upload_mb INTEGER NOT NULL DEFAULT 0"):
+            try: self.conn.execute(f"ALTER TABLE hosting_policy ADD COLUMN {column}")
+            except sqlite3.OperationalError: pass
         self.conn.commit()
 
     def close(self) -> None:
@@ -181,6 +208,11 @@ class Database:
             existing = self.conn.execute("SELECT * FROM devices WHERE id=?", (device["id"],)).fetchone()
             if existing and existing["secret_hash"] != secret_hash:
                 raise ValueError("device authentication failed")
+            if not existing and not device.get("_host"):
+                limit = int(self.conn.execute("SELECT max_members FROM hosting_policy WHERE id=1").fetchone()[0] or 0)
+                members = self.conn.execute("SELECT COUNT(*) FROM devices WHERE blocked=0").fetchone()[0]
+                if limit and members >= limit:
+                    raise ValueError(f"this server is full ({limit} members); ask the host to raise the limit")
             self.conn.execute("""INSERT INTO devices(id,display_name,hostname,platform,secret_hash,encryption_public_key,ecdh_public_key,approved)
               VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,
               hostname=excluded.hostname,platform=excluded.platform,encryption_public_key=excluded.encryption_public_key,
@@ -214,8 +246,112 @@ class Database:
         return {"status": "ACCEPTED" if accept else "REJECTED"}
 
     def list_devices(self) -> list[dict]:
+        """Every device, with whether it was seen in the last 90 seconds (online)."""
         with self.lock:
-            return [dict(row) for row in self.conn.execute("SELECT id,display_name,hostname,platform,first_seen,last_seen,approved,blocked,encryption_public_key FROM devices ORDER BY display_name")]
+            rows = [dict(row) for row in self.conn.execute(
+                "SELECT id,display_name,hostname,platform,first_seen,last_seen,approved,blocked,encryption_public_key, "
+                "(strftime('%s','now') - strftime('%s', last_seen)) <= 90 AS online FROM devices ORDER BY display_name")]
+        for row in rows: row["online"] = bool(row["online"])
+        return rows
+
+    def touch_device(self, device_id: str) -> None:
+        with self.lock:
+            self.conn.execute("UPDATE devices SET last_seen=CURRENT_TIMESTAMP WHERE id=?", (device_id,)); self.conn.commit()
+
+    # ------------------------------------------------------------ membership
+
+    def kick_device(self, device_id: str) -> dict:
+        """Take a member out of the server. Nothing they stored is erased.
+
+        They leave every group and go back to waiting at the door: if they try
+        to join again they appear under Join requests, and the host decides.
+        """
+        with self.lock:
+            if not self.conn.execute("SELECT 1 FROM devices WHERE id=?", (device_id,)).fetchone():
+                raise ValueError("member not found")
+            self.conn.execute("DELETE FROM conversation_members WHERE device_id=?", (device_id,))
+            self.conn.execute("UPDATE devices SET approved=0 WHERE id=?", (device_id,))
+            self.conn.commit()
+        return {"status": "KICKED"}
+
+    def ban_device(self, device_id: str, banned: bool = True) -> dict:
+        """Block (or unblock) a member. A banned device cannot get back in."""
+        with self.lock:
+            if not self.conn.execute("SELECT 1 FROM devices WHERE id=?", (device_id,)).fetchone():
+                raise ValueError("member not found")
+            self.conn.execute("UPDATE devices SET blocked=? WHERE id=?", (1 if banned else 0, device_id))
+            if banned: self.conn.execute("DELETE FROM conversation_members WHERE device_id=?", (device_id,))
+            else: self.conn.execute("UPDATE devices SET approved=1 WHERE id=?", (device_id,))
+            self.conn.commit()
+        return {"status": "BANNED" if banned else "UNBANNED"}
+
+    def remove_device(self, device_id: str) -> dict:
+        """Remove a member and everything they own on the server: files and messages."""
+        with self.lock:
+            paths = [row[0] for row in self.conn.execute(
+                "SELECT ciphertext_path FROM encrypted_files WHERE owner_device_id=?", (device_id,))]
+            self.conn.execute("DELETE FROM encrypted_files WHERE owner_device_id=?", (device_id,))
+            self.conn.execute("DELETE FROM encrypted_messages WHERE sender_device_id=?", (device_id,))
+            self.conn.execute("DELETE FROM deployment_requests WHERE device_id=?", (device_id,))
+            self.conn.execute("DELETE FROM conversation_members WHERE device_id=?", (device_id,))
+            self.conn.execute("DELETE FROM devices WHERE id=?", (device_id,))
+            self.conn.commit()
+        for path in paths:
+            if path: Path(path).unlink(missing_ok=True)
+        return {"status": "REMOVED"}
+
+    def remove_group_member(self, group_id: str, device_id: str, by: str, is_admin: bool = False) -> dict:
+        """Take someone out of a group. The group's creator, the host, or the person themself may."""
+        with self.lock:
+            group = self.conn.execute("SELECT owner_device_id FROM conversations WHERE id=?", (group_id,)).fetchone()
+            if not group: raise ValueError("group not found")
+            if not (is_admin or by == device_id or group[0] == by):
+                raise ValueError("only the group's creator can remove other people")
+            self.conn.execute("DELETE FROM conversation_members WHERE conversation_id=? AND device_id=?", (group_id, device_id))
+            left = self.conn.execute("SELECT COUNT(*) FROM conversation_members WHERE conversation_id=?", (group_id,)).fetchone()[0]
+            if not left: self.conn.execute("DELETE FROM conversations WHERE id=?", (group_id,))
+            self.conn.commit()
+        return {"status": "REMOVED"}
+
+    def add_group_member(self, group_id: str, device_id: str, by: str) -> dict:
+        with self.lock:
+            if not self.conn.execute("SELECT 1 FROM conversation_members WHERE conversation_id=? AND device_id=?", (group_id, by)).fetchone():
+                raise ValueError("not a member of this group")
+            if not self.conn.execute("SELECT 1 FROM devices WHERE id=? AND approved=1 AND blocked=0", (device_id,)).fetchone():
+                raise ValueError("unknown or blocked device")
+            self.conn.execute("INSERT OR IGNORE INTO conversation_members(conversation_id,device_id) VALUES(?,?)", (group_id, device_id))
+            self.conn.commit()
+        return {"status": "ADDED"}
+
+    # --------------------------------------------------------------- storage
+
+    def storage_usage(self, device_id: str) -> dict:
+        """What one member keeps in the Drive, and what they uploaded today (UTC)."""
+        with self.lock:
+            total = self.conn.execute("SELECT COALESCE(SUM(ciphertext_bytes),0) FROM encrypted_files WHERE owner_device_id=?", (device_id,)).fetchone()[0]
+            today = self.conn.execute("SELECT COALESCE(SUM(ciphertext_bytes),0) FROM encrypted_files WHERE owner_device_id=? "
+                                      "AND date(created_at)=date('now')", (device_id,)).fetchone()[0]
+            policy = self.conn.execute("SELECT storage_per_member_mb, daily_upload_mb FROM hosting_policy WHERE id=1").fetchone()
+        return {"used_bytes": int(total), "today_bytes": int(today),
+                "allowed_bytes": int(policy[0] or 0) * 1024 * 1024, "daily_bytes": int(policy[1] or 0) * 1024 * 1024}
+
+    def check_storage(self, device_id: str, incoming: int) -> None:
+        """Refuse an upload that would go over the member's storage or daily limit."""
+        usage = self.storage_usage(device_id)
+        mb = lambda value: f"{value / 1024 / 1024:.1f} MB"
+        if usage["allowed_bytes"] and usage["used_bytes"] + incoming > usage["allowed_bytes"]:
+            raise ValueError(f"storage limit reached: you use {mb(usage['used_bytes'])} of {mb(usage['allowed_bytes'])}, "
+                             f"and this file needs {mb(incoming)}. Delete something or ask the host for more space.")
+        if usage["daily_bytes"] and usage["today_bytes"] + incoming > usage["daily_bytes"]:
+            raise ValueError(f"daily upload limit reached: {mb(usage['today_bytes'])} of {mb(usage['daily_bytes'])} "
+                             "uploaded today. Try again tomorrow.")
+
+    def all_storage_usage(self) -> dict:
+        with self.lock:
+            rows = self.conn.execute("SELECT owner_device_id, COALESCE(SUM(ciphertext_bytes),0), "
+                                     "COALESCE(SUM(CASE WHEN date(created_at)=date('now') THEN ciphertext_bytes ELSE 0 END),0) "
+                                     "FROM encrypted_files GROUP BY owner_device_id").fetchall()
+        return {row[0]: {"used_bytes": int(row[1]), "today_bytes": int(row[2])} for row in rows}
 
     def encryption_recipients(self, device_ids: list[str] | None = None) -> list[dict]:
         columns = "id,display_name,encryption_public_key,ecdh_public_key"
@@ -333,14 +469,22 @@ class Database:
                 self.conn.execute("INSERT INTO encrypted_files(id,owner_device_id,scope,encrypted_name,payload,ciphertext_bytes,ciphertext_path) VALUES(?,?,?,?,?,?,?)", (file_id, owner, scope, json.dumps(encrypted_name), json.dumps(stored_payload), len(ciphertext), str(object_path)))
             except sqlite3.IntegrityError:
                 raise ValueError("a file with that identifier already exists") from None
-            try:
-                with open(object_path, "xb") as handle:
-                    handle.write(ciphertext)
-            except FileExistsError:
+            # Written to a side file first and renamed into place, then the row
+            # is committed: a crash or a dropped connection part-way leaves
+            # either nothing or the whole file, never half of one. An object
+            # already on disk is never replaced, row or no row.
+            if object_path.exists():
                 self.conn.rollback()
-                raise ValueError("a stored object with that identifier already exists") from None
+                raise ValueError("a stored object with that identifier already exists")
+            partial = object_path.with_suffix(".part")
+            try:
+                with open(partial, "wb") as handle:
+                    handle.write(ciphertext)
+                    handle.flush(); os.fsync(handle.fileno())
+                os.replace(partial, object_path)
             except OSError:
                 self.conn.rollback()
+                partial.unlink(missing_ok=True)
                 raise
             self.conn.commit()
 
@@ -413,6 +557,70 @@ class Database:
             self.conn.commit()
         return {"id": group_id, "name": name, "type": "group"}
 
+    # ------------------------------------------------------------------ friends
+
+    def friend_request(self, device_id: str, other: str) -> str:
+        """Ask `other` to be friends. If they already asked us, it is accepted at once."""
+        if device_id == other: raise ValueError("you cannot add yourself")
+        if not self.encryption_recipients([other]): raise ValueError("that member is not on this server")
+        with self.lock:
+            reverse = self.conn.execute("SELECT status FROM friendships WHERE requester=? AND addressee=?",
+                                        (other, device_id)).fetchone()
+            if reverse:
+                self.conn.execute("UPDATE friendships SET status='ACCEPTED' WHERE requester=? AND addressee=?", (other, device_id))
+                self.conn.commit(); return "ACCEPTED"
+            existing = self.conn.execute("SELECT status FROM friendships WHERE requester=? AND addressee=?",
+                                         (device_id, other)).fetchone()
+            if existing: return existing[0]
+            self.conn.execute("INSERT INTO friendships(requester,addressee) VALUES(?,?)", (device_id, other))
+            self.conn.commit(); return "PENDING"
+
+    def friend_respond(self, device_id: str, other: str, accept: bool) -> str:
+        with self.lock:
+            row = self.conn.execute("SELECT status FROM friendships WHERE requester=? AND addressee=? AND status='PENDING'",
+                                    (other, device_id)).fetchone()
+            if not row: raise ValueError("no friend request from that member")
+            if accept:
+                self.conn.execute("UPDATE friendships SET status='ACCEPTED' WHERE requester=? AND addressee=?", (other, device_id))
+            else:
+                self.conn.execute("DELETE FROM friendships WHERE requester=? AND addressee=?", (other, device_id))
+            self.conn.commit()
+        return "ACCEPTED" if accept else "DECLINED"
+
+    def unfriend(self, device_id: str, other: str) -> None:
+        with self.lock:
+            self.conn.execute("DELETE FROM friendships WHERE (requester=? AND addressee=?) OR (requester=? AND addressee=?)",
+                              (device_id, other, other, device_id))
+            self.conn.commit()
+
+    def friend_ids(self, device_id: str) -> set[str]:
+        with self.lock:
+            rows = self.conn.execute("""SELECT CASE WHEN requester=? THEN addressee ELSE requester END FROM friendships
+                WHERE status='ACCEPTED' AND (requester=? OR addressee=?)""", (device_id, device_id, device_id)).fetchall()
+        return {row[0] for row in rows}
+
+    def friends(self, device_id: str) -> list[dict]:
+        """Friends, requests to us and requests we sent, each with the person's keys for encryption."""
+        with self.lock:
+            rows = self.conn.execute("""SELECT requester, addressee, status, created_at FROM friendships
+                WHERE requester=? OR addressee=?""", (device_id, device_id)).fetchall()
+        result = []
+        for requester, addressee, status, created in rows:
+            other = addressee if requester == device_id else requester
+            found = self.encryption_recipients([other])
+            if not found: continue
+            relation = "friend" if status == "ACCEPTED" else ("outgoing" if requester == device_id else "incoming")
+            result.append(dict(found[0], relation=relation, since=created))
+        order = {"incoming": 0, "friend": 1, "outgoing": 2}
+        return sorted(result, key=lambda item: (order[item["relation"]], item["display_name"].lower()))
+
+    def share_targets(self, device_id: str) -> set[str]:
+        """Everyone a member may share a file with by name: friends and fellow group members."""
+        allowed = self.friend_ids(device_id)
+        for group in self.groups_for(device_id):
+            allowed.update(self.group_member_ids(group["id"], device_id))
+        return allowed
+
     def groups_for(self, device_id: str) -> list[dict]:
         with self.lock:
             return [dict(row) for row in self.conn.execute("""SELECT conversations.* FROM conversations JOIN conversation_members
@@ -432,11 +640,18 @@ class Database:
             return row
 
     def update_policy(self, changes: dict) -> dict:
-        allowed = {"guest_deploy_enabled", "require_approval", "max_apps_per_device", "max_upload_mb", "max_data_mb", "max_total_guest_gb", "allowed_runtimes", "max_memory_mb", "max_cpu_percent", "inactivity_minutes", "allowed_networks", "require_confinement"}
+        allowed = {"guest_deploy_enabled", "require_approval", "max_apps_per_device", "max_upload_mb", "max_data_mb", "max_total_guest_gb", "allowed_runtimes", "max_memory_mb", "max_cpu_percent", "inactivity_minutes", "allowed_networks", "require_confinement",
+                   "max_members", "storage_per_member_mb", "daily_upload_mb"}
         clean = {key: value for key, value in changes.items() if key in allowed}
+        for key, value in list(clean.items()):
+            if key in {"allowed_runtimes", "allowed_networks"}: continue
+            try: number = int(value)
+            except (TypeError, ValueError): raise ValueError(f"{key} must be a whole number") from None
+            if number < 0: raise ValueError(f"{key} cannot be negative")
+            clean[key] = number
         if "allowed_runtimes" in clean:
             runtimes = clean["allowed_runtimes"]
-            if not isinstance(runtimes, list) or not set(runtimes) <= {"static", "python", "node"}: raise ValueError("invalid runtimes")
+            if not isinstance(runtimes, list) or not set(runtimes) <= RUNTIMES: raise ValueError("invalid runtimes")
             clean["allowed_runtimes"] = json.dumps(runtimes)
         if "allowed_networks" in clean:
             # Parsed here so a malformed range is refused at the moment the host
@@ -459,16 +674,85 @@ class Database:
         if is_admin: return
         policy = self.get_policy()
         if not policy["guest_deploy_enabled"]: raise ValueError("guest application hosting is disabled by the host")
-        if runtime not in policy["allowed_runtimes"]: raise ValueError("runtime is not allowed by host policy")
+        if runtime not in policy["allowed_runtimes"]:
+            names = {"static": "website", "python": "Python", "node": "Node.js", "java": "Java"}
+            allowed = ", ".join(names.get(item, item) for item in policy["allowed_runtimes"]) or "nothing"
+            raise ValueError(f"runtime is not allowed by host policy: this host doesn't accept "
+                             f"{names.get(runtime, runtime or 'this kind of')} projects (it accepts: {allowed})")
         if upload_bytes > policy["max_upload_mb"] * 1024 * 1024: raise ValueError("upload exceeds host policy")
         with self.lock:
             count = self.conn.execute("SELECT COUNT(*) FROM deployments WHERE owner=?", (device_id,)).fetchone()[0]
-        if count >= policy["max_apps_per_device"]: raise ValueError("device application limit reached")
+        if count >= policy["max_apps_per_device"]: raise ValueError(
+            f"device application limit reached: you already have {count} project(s), the most this server allows "
+            f"per member ({policy['max_apps_per_device']}); ask the host to remove one, or to allow more")
 
     def create_deployment_request(self, device_id: str, app_name: str, runtime: str, size: int, archive_path: str) -> int:
         with self.lock:
             cursor = self.conn.execute("INSERT INTO deployment_requests(device_id,app_name,runtime,upload_bytes,archive_path) VALUES(?,?,?,?,?)", (device_id, app_name[:80], runtime, size, archive_path))
             self.conn.commit(); return cursor.lastrowid
+
+    def requests_for(self, device_id: str) -> list[dict]:
+        """One member's own project requests, newest first, with their status."""
+        with self.lock:
+            rows = [dict(row) for row in self.conn.execute(
+                "SELECT deployment_requests.id,app_name,deployment_requests.runtime,upload_bytes,deployment_requests.status,note,"
+                "stages,deployment_id,deployment_requests.created_at,decided_at,deployments.port AS port "
+                "FROM deployment_requests LEFT JOIN deployments ON deployments.id=deployment_id "
+                "WHERE device_id=? ORDER BY deployment_requests.id DESC LIMIT 50", (device_id,))]
+        for row in rows: row["stages"] = json.loads(row.get("stages") or "[]")
+        return rows
+
+    def recent_requests(self, limit: int = 50) -> list[dict]:
+        """Every member's recent project requests, for the host."""
+        with self.lock:
+            rows = [dict(row) for row in self.conn.execute(
+                "SELECT deployment_requests.id,app_name,deployment_requests.runtime,deployment_requests.status,note,stages,"
+                "deployment_id,deployment_requests.created_at,devices.display_name,deployments.port AS port "
+                "FROM deployment_requests JOIN devices ON devices.id=device_id "
+                "LEFT JOIN deployments ON deployments.id=deployment_id ORDER BY deployment_requests.id DESC LIMIT ?", (limit,))]
+        for row in rows: row["stages"] = json.loads(row.get("stages") or "[]")
+        return rows
+
+    def request_stage(self, request_id: int, stage: str, seconds: float | None = None, note: str | None = None,
+                      deployment_id: str | None = None) -> None:
+        """Move a request to its next stage, recording how long the last one took."""
+        with self.lock:
+            row = self.conn.execute("SELECT stages FROM deployment_requests WHERE id=?", (request_id,)).fetchone()
+            stages = json.loads((row[0] if row else "[]") or "[]")
+            now = time.time()
+            if stages and seconds is None and stages[-1].get("seconds") is None and stages[-1].get("at"):
+                seconds = now - stages[-1]["at"]            # e.g. how long it waited for the host
+            if stages and seconds is not None: stages[-1]["seconds"] = round(seconds, 1)
+            if stage not in {"RUNNING", "FAILED"}: stages.append({"stage": stage, "seconds": None, "at": round(now, 1)})
+            assignments, values = ["status=?", "stages=?"], [stage, json.dumps(stages)]
+            if note is not None: assignments.append("note=?"); values.append(note)
+            if deployment_id: assignments.append("deployment_id=?"); values.append(deployment_id)
+            self.conn.execute(f"UPDATE deployment_requests SET {','.join(assignments)},decided_at=CURRENT_TIMESTAMP WHERE id=?",
+                              (*values, request_id))
+            self.conn.commit()
+
+    def set_app_memory(self, deployment_id: str, memory_mb: int) -> None:
+        """A RAM allowance for one app, above the hosting policy's per-app limit."""
+        with self.lock:
+            self.conn.execute("UPDATE deployments SET memory_mb=? WHERE id=?", (int(memory_mb), deployment_id)); self.conn.commit()
+
+    def set_request_memory(self, request_id: int, memory_mb: int) -> None:
+        with self.lock:
+            self.conn.execute("UPDATE deployment_requests SET memory_mb=? WHERE id=?", (int(memory_mb), request_id)); self.conn.commit()
+
+    def set_app_error(self, deployment_id: str, message: str, restarts: int | None = None) -> None:
+        with self.lock:
+            if restarts is None:
+                self.conn.execute("UPDATE deployments SET last_error=? WHERE id=?", (message[:2000], deployment_id))
+            else:
+                self.conn.execute("UPDATE deployments SET last_error=?, restarts=? WHERE id=?", (message[:2000], restarts, deployment_id))
+            self.conn.commit()
+
+    def delete_deployment(self, deployment_id: str) -> None:
+        with self.lock:
+            self.conn.execute("DELETE FROM deployment_events WHERE deployment_id=?", (deployment_id,))
+            self.conn.execute("DELETE FROM deployments WHERE id=?", (deployment_id,))
+            self.conn.commit()
 
     def pending_requests(self) -> list[dict]:
         with self.lock:
@@ -477,9 +761,13 @@ class Database:
 
     def deployment_request(self, request_id: int) -> dict | None:
         with self.lock:
-            row = self.conn.execute("SELECT * FROM deployment_requests WHERE id=?", (request_id,)).fetchone()
+            # The sender's name comes along, so the host's review says who sent it.
+            row = self.conn.execute("""SELECT deployment_requests.*, devices.display_name FROM deployment_requests
+              LEFT JOIN devices ON devices.id=deployment_requests.device_id WHERE deployment_requests.id=?""",
+                                    (request_id,)).fetchone()
             return dict(row) if row else None
 
-    def decide_request(self, request_id: int, status: str) -> None:
+    def decide_request(self, request_id: int, status: str, note: str = "") -> None:
         with self.lock:
-            self.conn.execute("UPDATE deployment_requests SET status=?,decided_at=CURRENT_TIMESTAMP WHERE id=?", (status, request_id)); self.conn.commit()
+            self.conn.execute("UPDATE deployment_requests SET status=?,note=?,decided_at=CURRENT_TIMESTAMP WHERE id=?",
+                              (status, note, request_id)); self.conn.commit()

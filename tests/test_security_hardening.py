@@ -156,8 +156,9 @@ class ConfinementTests(unittest.TestCase):
         self.assertIn("ProtectProc=invisible", properties)
         # Written the way the code writes them, so the assertion is about the
         # property and not about this machine's path separator.
-        self.assertIn(f"ReadWritePaths={source}", properties)
-        self.assertIn(f"ReadWritePaths={runtime}", properties)
+        # The project usually lives under the home ProtectHome hides, so it is bound back in, writable.
+        self.assertIn(f"BindPaths={source}", properties)
+        self.assertIn(f"BindPaths={runtime}", properties)
 
     def test_a_guest_build_step_goes_through_the_sandbox(self):
         """pip install, npm install and the manifest's build line all run
@@ -172,6 +173,7 @@ class ConfinementTests(unittest.TestCase):
                 with patch.object(sandbox, "available", return_value=True), \
                      patch.dict("os.environ", {"STRATUS_RUNTIME_ROOT": str(Path(temp) / "runtimes")}):
                     manager = DeploymentManager(storage, database, 8000, 8100)
+                manager._box = "full"            # this machine's box is probed elsewhere; assume the full one here
                 source = Path(temp) / "source"; source.mkdir()
                 root = Path(temp) / "root"; root.mkdir()
 
@@ -191,17 +193,6 @@ class ConfinementTests(unittest.TestCase):
                 direct.assert_not_called()
             finally:
                 database.close()
-
-
-class WebEscapingTests(unittest.TestCase):
-    """Values are put inside HTML attributes, so quotes must be escaped."""
-
-    def test_both_pages_escape_quotes(self):
-        for name in ("chat", "drive"):
-            page = (ROOT / "web" / name / "templates" / f"{name}.html").read_text(encoding="utf-8")
-            with self.subTest(page=name):
-                self.assertIn('replaceAll(\'"\', "&quot;")', page)
-                self.assertNotIn("node.textContent = text; return node.innerHTML", page)
 
 
 if __name__ == "__main__":

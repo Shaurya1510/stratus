@@ -1,9 +1,8 @@
 """Membership rules for encrypted conversations and files.
 
-The terminal reaches the platform through the control server, and the built-in
-websites reach it directly, but both must apply exactly the same rules about
-who may read what. Those rules live here once so the two paths cannot drift
-apart, which is the kind of gap that quietly turns into a data leak.
+Every request that reads or writes a conversation or a file goes through
+these rules, so no part of the program can be more permissive than another,
+which is the kind of gap that quietly turns into a data leak.
 
 Nothing in this module can read message content: it only ever sees ciphertext
 and the list of device ids an envelope was sealed for.
@@ -35,6 +34,14 @@ def scope_members(database, scope: str, device_id: str, envelope_ids: set[str]) 
         if len(envelope_ids) != 2: raise ValueError("direct share needs exactly two devices")
         return envelope_ids
     if scope.startswith("group:"): return set(database.group_member_ids(scope.split(":", 1)[1], device_id))
+    if scope == "shared":
+        # Chosen friends and groups: only people the owner is friends with or
+        # shares a group with may be on the list.
+        others = envelope_ids - {device_id}
+        if not others: raise ValueError("choose at least one friend or group to share with")
+        if not others <= database.share_targets(device_id):
+            raise ValueError("you can only share with your friends and the members of your groups")
+        return envelope_ids
     raise ValueError("invalid file scope")
 
 

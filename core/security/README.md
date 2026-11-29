@@ -6,7 +6,6 @@ Owner: **Shaurya Jain**
 |---|---|
 | `e2ee.py` | Envelope encryption: one random content key per message, wrapped separately for each recipient. P-256 ECDH + HKDF-SHA256 + AES-256-GCM. |
 | `identity.py` | Device identity, key generation, and trust-on-first-use key pinning. |
-| `browser_access.py` | Seals the device key with a passphrase (PBKDF2, 600k rounds) so a browser can unseal it locally and the host cannot. |
 
 ## How envelope encryption works
 
@@ -55,4 +54,4 @@ ciphertext is, which devices exist.
 
 **Cannot:** any message text, any filename, any file content.
 
-`tests/test_e2ee.py` and `tests/test_browser_interop.py` prove it.
+`tests/test_e2ee.py` proves it, and `tests/test_friends_and_privacy.py` reads the server's stored data to show it holds no plaintext.

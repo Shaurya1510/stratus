@@ -12,7 +12,7 @@ first time; after that use it as a reference.
 2. [Directory map](#2-directory-map)
 3. [The shell layer — `shell/`](#3-the-shell-layer--shell)
 4. [The Python core — `core/`](#4-the-python-core--core)
-5. [The websites — `web/`](#5-the-websites--web)
+5. [Terminal only](#5-terminal-only)
 6. [The tests — `tests/`](#6-the-tests--tests)
 7. [How data flows through the system](#7-how-data-flows-through-the-system)
 8. [Where everything is stored](#8-where-everything-is-stored)
@@ -32,8 +32,8 @@ a folder structure onto that drive, starts the server as a background process,
 and records where everything is in `~/.config/stratus/active-server.json`.
 
 The server now listens on TCP port 5050 for clients, answers UDP broadcasts on
-port 5051 so other machines can find it, and starts the two built-in websites as
-child processes.
+port 5051 so other machines can find it, and restarts any member project that
+is marked to start automatically.
 
 On a second Linux machine, someone runs `./stratus.sh terminal`. That broadcasts
 on 5051, finds your server, asks for the token, and opens a full-screen
@@ -73,18 +73,14 @@ core/                   THE PLATFORM — Python
   system/               Linux integration: drives, sandboxing, deployment
   interface/            Everything the user sees
 
-web/                    THE WEBSITES — browser clients
-  chat/                 Encrypted chat in a browser
-  drive/                Encrypted files in a browser
 
-tests/                  143 automated tests
+tests/                  414 automated tests
 docs/                   This guide and the other documentation
-examples/               Sample projects you can deploy
 config/                 Example configuration
 ```
 
 The separation is deliberate: **`shell/` operates the system, `core/` is the
-system, `web/` is one view of it, `tests/` proves it works.**
+system, `tests/` proves it works.**
 
 ---
 
@@ -278,10 +274,8 @@ per recipient, and can open none of them.
 
 Two versions exist. Version 1 used X25519 and ChaCha20-Poly1305. Version 2 —
 what is written today — uses **P-256 ECDH, HKDF-SHA256 and AES-256-GCM**,
-because browsers implement those natively in WebCrypto and do not implement
-X25519 or ChaCha20. That choice is what allows the terminal and the website to
-read the same conversation without anyone hand-writing cryptography in
-JavaScript. Version 1 data still decrypts.
+because they are the most widely implemented and reviewed choice, so nothing in
+Stratus is hand-written cryptography. Version 1 data still decrypts.
 
 **`identity.py` (88 lines)** — each device generates a random ID, an
 authentication secret and a P-256 key pair, stored in
@@ -291,11 +285,7 @@ proves it. `pin_peer_keys()` implements trust-on-first-use: a device's key is
 remembered the first time it is seen, and a later change raises an error instead
 of silently accepting a possible impostor.
 
-**`browser_access.py` (63 lines)** — seals the device private key with a
-passphrase using PBKDF2-SHA256 at 600,000 iterations plus AES-256-GCM. The
-sealed blob is stored on the host, which cannot open it. The browser downloads
-it and unseals it locally with the passphrase you type. This is what lets a
-website read your encrypted messages without the host ever holding your key.
+
 
 ### `core/platform/` — storage, protocol and rules
 
@@ -308,9 +298,9 @@ matter how large the files are.
 
 **`platform_api.py` (78 lines)** — the membership rules, in one place. Who may
 read a conversation, who a file may be shared with, whether an envelope set
-matches what it claims. Both the control server and the websites call these
-functions, so the two paths cannot drift apart and quietly disagree about who
-can see what.
+matches what it claims. Every request that reads or writes a conversation or a
+file goes through these functions, so no part of the program can quietly be more
+permissive than another.
 
 **`protocol.py` (36 lines)** — length-prefixed JSON framing over TCP. Four bytes
 of length, then that many bytes of JSON. Simple and unambiguous.
@@ -377,43 +367,28 @@ read outside the project.
 
 ---
 
-## 5. The websites — `web/`
+## 5. Terminal only
 
-Two Flask applications, deployed as ordinary Stratus apps owned by `system`.
+Stratus has no website for chat or drive: everything a member does happens in
+the terminal interface, so private keys never leave the device that made them.
+A server created by an older Stratus that still has the browser apps removes
+them when it starts (`retire_builtins` in `core/server.py`).
 
-Each has `app.py` (the API), `templates/` (the pages) and
-`static/stratus-crypto.js` — the browser's implementation of the same envelope
-format the terminal uses, written entirely against WebCrypto.
-
-**These servers never see plaintext.** The browser holds the device key, unsealed
-locally with your passphrase, and does all encryption and decryption itself. The
-Flask app stores and returns ciphertext, exactly like the control server.
-
-The websites import `database.py` and `platform_api.py` — flat copies bundled
-into the deployment at install time — so they enforce the same membership rules
-as the terminal.
-
-One inherent limit, stated plainly: the host serves the JavaScript that does the
-browser cryptography. A malicious host could tamper with it. That is true of
-every end-to-end encrypted web application, and it is why the terminal remains
-the stronger path against a hostile host.
-
----
 
 ## 6. The tests — `tests/`
 
-143 tests. Run them with `./stratus.sh test`.
+414 tests in 24 files. Run them with `./stratus.sh test` (or `python3 -m pytest tests`). A selection:
 
 | File | Covers |
 |---|---|
 | `test_shell.py` | Every script parses, uses strict mode, has a shebang, no CRLF, `--help` works, exit codes are right, library functions are correct |
 | `test_e2ee.py` | Round trips, only named recipients can decrypt, wrong conversation fails, version 1 still readable, keys are in WebCrypto's formats, private keys never leave |
-| `test_browser_interop.py` | Runs the **actual browser JavaScript** under Node against Python — both directions |
 | `test_control_integration.py` | A real server: keep-alive, bad tokens, drive listing carries no ciphertext, conversation privacy |
-| `test_web_apps.py` | The websites enforce the same rules as the terminal |
 | `test_tui.py` | Screens mount, chat encrypts before sending, drive decrypts names |
 | `test_registry_and_range.py` | Several servers, one running at a time, drive rediscovery, join-range enforcement |
 | `test_manifest.py` | Manifest parsing and rejection |
+| `test_pipeline.py`, `test_dependencies.py` | Detection, dependency download and the build/run pipeline |
+| `test_linux_fixes.py` | Sandbox probe, portable Node/JDK runtimes, `src/` layouts |
 
 ---
 
@@ -504,7 +479,7 @@ the checkout and clone it again without losing a single message.
 | Area | Owner | Files |
 |---|---|---|
 | **Security** | Shaurya Jain | `core/security/` — encryption, identity, key sealing; and `tests/` |
-| **Interface** | Vansh Negi | `core/interface/`, `web/`, documentation |
+| **Interface** | Vansh Negi | `core/interface/`, documentation |
 | **Linux systems** | Vivaswaan Singh Shekhawat | `shell/`, `core/system/` — sandboxing, deployment, storage |
 
 Shared: integration, multi-device testing, the report.

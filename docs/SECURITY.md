@@ -61,20 +61,8 @@ device id is authenticated data on the wrap, so an envelope cannot be moved to
 another recipient. The conversation id (or file id) is authenticated data on the
 content, so a message cannot be replayed into a different conversation.
 
-P-256 and AES-GCM were chosen because WebCrypto implements both natively. The
-browser therefore uses the same envelope format as the terminal with no
-hand-written cryptography, which is what lets one conversation be read from
-both.
-
-**Browser access.** The website needs the device's private key. Sending it
-through the host would defeat the whole design, so it is sealed with a
-passphrase (PBKDF2-SHA256, 600,000 iterations, AES-256-GCM) that the host never
-sees. The host stores the sealed blob and hands it back on request; it is
-meaningless without the passphrase. The passphrase is never transmitted.
-
-Because WebCrypto is only available in a secure context, the websites work over
-HTTPS or on loopback. Members open them on the host itself; reaching them from
-another machine over plain HTTP is a known limitation, recorded in §5.
+P-256 and AES-GCM were chosen because they are standard, widely reviewed and
+available everywhere, so no cryptography in Stratus is hand-written.
 
 ---
 
@@ -99,8 +87,9 @@ An identifier of `../../../../tmp/x` created directories and wrote a file
 outside the server's storage. Reproduced: the write landed outside the server
 root. Any device holding the join token could do it.
 
-The same value is rendered into HTML attributes by both websites, so it was
-also a script-injection vector (see 3.4).
+In an earlier version, which also had browser pages (since removed), the same
+value was rendered into HTML attributes, so it was also a script-injection
+vector (see 3.4).
 
 **Fixed** by validating the identifier at registration, the single point where
 a device enters the system: it must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and
@@ -152,7 +141,9 @@ legitimately fork and exec.
 
 ### 3.4 Script injection through an HTML attribute — medium
 
-The websites' escaping helper relied on the browser's own serialiser:
+*Historical: this affected the browser pages of an earlier version, which have
+since been removed; Stratus is now terminal only.* Their escaping helper relied
+on the browser's own serialiser:
 
 ```javascript
 const esc = (text) => { const n = document.createElement("div");
@@ -194,10 +185,13 @@ it is layered:
    makes approval an informed decision instead of a guess at a filename.
 4. **Safe extraction.** Traversal, links and decompression bombs are refused
    before a byte is written.
-5. **Confinement, and it fails closed.** If the host cannot run confined
-   services, a guest application is refused rather than run unconfined —
-   unless the host explicitly turns `require_confinement` off, which is
-   recorded in the application's log in plain words.
+5. **Confinement, with honest fallbacks.** Builds and running projects are
+   systemd user services that cannot see the host's home folder. Before using
+   that box, Stratus checks it really works. On Ubuntu 23.10+, AppArmor can block
+   it; the project then runs with its RAM/CPU limits only, its log and the
+   dashboard say so, and `./stratus.sh setup` offers the one-line fix. On a
+   machine with no systemd user session at all, projects run unboxed with a
+   warning, or are refused when the host sets `require_confinement` to 2.
 6. **Resource limits** on memory, CPU, tasks and stored data.
 
 ---
@@ -208,8 +202,6 @@ These are understood and accepted for a local-network project of this size.
 
 - **Messages are encrypted but not signed.** A malicious host could
   re-attribute a message. Signing envelopes would close this.
-- **The websites need a secure context.** They work on the host over loopback;
-  reaching them from another machine needs HTTPS, which needs a certificate.
 - **The network restriction applies to the control server**, not to the ports
   hosted applications listen on. Reaching those still requires a valid session,
   which requires a control-server ticket.

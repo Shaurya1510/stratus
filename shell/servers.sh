@@ -7,7 +7,8 @@
 # script shows what exists, which one is running, and finds servers sitting on
 # a drive that this machine has no record of.
 #
-#   ./stratus.sh servers              list known servers
+#   ./stratus.sh servers              open My Servers (start, stop, dashboard, workspace)
+#   ./stratus.sh servers --list       list the servers on this machine
 #   ./stratus.sh servers --scan PATH  find servers on a drive
 #   ./stratus.sh servers --forget N   remove entry N from the list
 #   ./stratus.sh servers --delete N   ERASE entry N and all of its data
@@ -22,10 +23,11 @@ TARGET=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -l|--list)   shift ;;
         -s|--scan)   ACTION="scan"; TARGET="${2:-}"; shift 2 ;;
         -f|--forget) ACTION="forget"; TARGET="${2:-}"; shift 2 ;;
         -d|--delete) ACTION="delete"; TARGET="${2:-}"; shift 2 ;;
-        -h|--help)   sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)   sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "Unknown option: $1 (try --help)" ;;
     esac
 done

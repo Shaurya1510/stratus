@@ -11,6 +11,7 @@ from __future__ import annotations
 import socket
 import threading
 import time
+import uuid
 
 from core.security.identity import load_or_create_identity, public_identity
 from core.platform.protocol import receive_message, send_message
@@ -19,6 +20,10 @@ CACHEABLE = {"recipients": 5.0, "groups": 10.0, "policy": 5.0}
 
 
 class Session:
+    # Retry at once (a stale idle socket), then for about 15 seconds while the
+    # network comes back.
+    RETRY_DELAYS = (0, 1, 2, 4, 8)
+
     def __init__(self, host: str, port: int, token: str, identity: dict | None = None, timeout: float = 15.0):
         self.host, self.port, self.token = host, port, token
         self.identity = identity or load_or_create_identity()
@@ -29,6 +34,13 @@ class Session:
         self.latency_ms = 0.0
         self.server_name = f"{host}:{port}"
         self._cache: dict[tuple, tuple[float, object]] = {}
+        self.whoami: dict = {}
+        # True while the network is gone and calls are being retried; the
+        # status bar shows "Reconnecting…".
+        self.reconnecting = False
+        # Only a session that has worked before waits for the network to come
+        # back; a wrong address on the Join screen fails at once.
+        self.ever_connected = False
 
     # ------------------------------------------------------------------ wire
 
@@ -58,18 +70,33 @@ class Session:
         bytes while the request goes out and while the answer comes back.
         That is how the Drive shows a live transfer speed.
         """
-        request = {"action": action, "token": self.token, "device": self.public}
+        # Every request carries its own id. If the network drops after the
+        # host stored something but before its answer arrived, the retry
+        # carries the same id and the host answers it from memory instead of
+        # storing it twice: nothing is duplicated, nothing silently lost.
+        request = {"action": action, "token": self.token, "device": self.public, "request_id": uuid.uuid4().hex}
         request.update(extra)
         with self.lock:
             started = time.perf_counter()
-            try:
-                reply = self._exchange(request, upload_progress, download_progress)
-            except (OSError, ConnectionError, ValueError):
-                # A reused connection can be closed by the host, a sleeping
-                # laptop, or a roaming access point. Reconnect once and retry
-                # so the interface never shows an error for a stale socket.
-                self.close()
-                reply = self._exchange(request, upload_progress, download_progress)
+            delays = list(self.RETRY_DELAYS) if self.ever_connected else []
+            while True:
+                try:
+                    reply = self._exchange(request, upload_progress, download_progress)
+                    break
+                except (OSError, ConnectionError, ValueError) as error:
+                    # The host closed an idle connection, the laptop slept, or
+                    # the Wi-Fi dropped. Reconnect and retry for a while.
+                    self.close()
+                    if self.ever_connected: self.reconnecting = True
+                    if not delays:
+                        self.reconnecting = False
+                        raise ConnectionError(
+                            f"lost the connection to {self.server_name} and it did not come back "
+                            f"({error.__class__.__name__}); nothing was stored twice, try again when the network is back") from None
+                    pause = delays.pop(0)
+                    if pause: self.reconnecting = True; time.sleep(pause)
+            self.reconnecting = False
+            self.ever_connected = True
             self.latency_ms = (time.perf_counter() - started) * 1000
         if not reply.get("ok"):
             raise RuntimeError(reply.get("error", "request failed"))
@@ -113,6 +140,9 @@ def probe(host: str, port: int, token: str, timeout: float = 6.0) -> Session:
     """Open a session and verify the join token before any dashboard appears."""
     session = Session(host, port, token, timeout=timeout)
     try:
+        # "hello" is an explicit join: a member the host kicked may ask again
+        # this way, while their old session stays cut off.
+        session.whoami = session.call("hello")
         session.cached("policy")
     except Exception:
         session.close()

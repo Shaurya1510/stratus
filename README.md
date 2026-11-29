@@ -2,483 +2,253 @@
   <img src="docs/images/banner.svg" alt="Stratus — a private cloud you can hold in your hand" width="100%">
 </p>
 
+<h3 align="center">A private, end-to-end encrypted cloud for the people in the room with you.<br>
+One Linux laptop. No internet. No accounts. No company in the middle.</h3>
+
 <p align="center">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Linux%20only-1d1740?style=flat-square">
-  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-4a3f9e?style=flat-square">
-  <img alt="Bash" src="https://img.shields.io/badge/bash-2%2C767%20lines-2d6a4f?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-274%20passing-2d6a4f?style=flat-square">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Linux-1d1740?style=flat-square&logo=linux&logoColor=white">
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-4a3f9e?style=flat-square&logo=python&logoColor=white">
+  <img alt="Bash" src="https://img.shields.io/badge/bash-2%2C900%2B%20lines-2d6a4f?style=flat-square&logo=gnubash&logoColor=white">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-414%20passing-2d6a4f?style=flat-square">
   <img alt="Encryption" src="https://img.shields.io/badge/encryption-end--to--end-7ee2a8?style=flat-square">
 </p>
 
----
-
-## What Stratus is
-
-Take one Linux computer and a drive — an old laptop, a spare desktop, a USB
-disk you carry in your bag — and Stratus turns it into a **private cloud for the
-people in the room with you.**
-
-They join over the local Wi-Fi and get three things:
-
-- **Encrypted chat** — group and one-to-one, from a terminal or a browser
-- **An encrypted drive** — upload, share with a person or a group, download
-- **Web hosting** — anyone in the room can upload a small website or app and it
-  goes live on the network in seconds
-
-Everything stays on the drive you chose. Nothing touches the internet. No
-account, no company, no subscription, no data leaving the building.
-
-**And the person hosting it cannot read any of it.** That is not a promise about
-good behaviour — it is a property of the design. The host stores ciphertext and
-a list of who a message was sealed for. The keys never leave the members'
-devices. The host knows *who* is talking and *when*; never *what*.
-
-> Built for **CSET-213 Linux & Shell Programming** at Bennett University, but
-> built to actually work — not to be demonstrated once and thrown away.
+<p align="center">
+  <a href="#-download--run"><b>⬇&nbsp; Download &amp; run</b></a> &nbsp;·&nbsp;
+  <a href="#-screenshots">Screenshots</a> &nbsp;·&nbsp;
+  <a href="#-how-it-works">How it works</a> &nbsp;·&nbsp;
+  <a href="#-security">Security</a> &nbsp;·&nbsp;
+  <a href="#-team">Team</a>
+</p>
 
 ---
 
-## Get it running
+## 💡 What Stratus is
 
-### 1. Clone
+Stratus turns **one ordinary Linux laptop** into a **private cloud for a local
+network**: a classroom, a lab, a hostel floor, a team working offline. Everyone
+on the same Wi-Fi or LAN cable opens Stratus in their terminal and gets:
 
-```bash
-git clone https://github.com/Shaurya1510/stratus.git
-```
+- **Encrypted chat**: one-to-one, groups and a General room
+- **An encrypted Drive**: keep files private, or share them with friends and groups
+- **Project hosting**: send a website or app as a folder or a `.zip`. The host
+  approves it, and it goes live on the network with a link everyone can open
 
-```bash
-cd stratus
-```
+Everything stays on the host laptop and the drive it chose. **The host stores
+only ciphertext and cannot read anyone's messages or files.** The keys never
+leave the members' own laptops.
 
-> **Note:** while this repository is private, cloning requires a GitHub account
-> that has been added as a collaborator, authenticated with a Personal Access
-> Token, an SSH key, or `gh auth login`.
+> Built for **CSET-213 Linux & Shell Programming** at **Bennett University**.
+> It's meant to keep working after the demo.
 
-### 2. Install the dependencies
+### The problem it solves
 
-Stratus checks for everything it needs and tells you exactly what is missing,
-with the install command for your distribution:
+<p align="center"><img src="docs/diagrams/today-vs-stratus.png" alt="Today: every laptop goes through the internet to a company cloud. With Stratus: laptops talk to one Stratus host on the same Wi-Fi or LAN." width="85%"></p>
 
-```bash
-./stratus.sh install
-```
-
-That covers the system tools (`python3`, `tar`, `lsblk`, `findmnt`, `ip`, `ss`,
-`sqlite3`) and then the two Python packages. If you would rather do it by hand:
-
-**Debian / Ubuntu / Mint / Pop!\_OS**
-
-```bash
-sudo apt update && sudo apt install -y python3 python3-pip python3-venv util-linux iproute2 sqlite3 tar
-```
-
-**Fedora / RHEL / CentOS**
-
-```bash
-sudo dnf install -y python3 python3-pip util-linux iproute sqlite tar
-```
-
-**Arch / Manjaro**
-
-```bash
-sudo pacman -S --needed python python-pip util-linux iproute2 sqlite tar
-```
-
-Then the Python packages — `cryptography` for the encryption and `textual` for
-the terminal interface:
-
-```bash
-pip3 install --user -r requirements.txt
-```
-
-**Optional but recommended.** `./stratus.sh install` offers to install these
-for you; you can also do it by hand:
-
-```bash
-sudo apt install -y nodejs npm ufw
-```
-
-- **`nodejs` + `npm`** — only if you want to host Node.js projects
-- **`ufw`** — lets Stratus open firewall ports for hosted apps automatically
-- **`systemd` with lingering enabled** — this is what confines uploaded
-  applications so they cannot read your files. Turn it on with
-  `sudo loginctl enable-linger $USER`. Without it, Stratus **refuses** to run
-  guest applications rather than running them unprotected.
-
-<details>
-<summary><b>If the Python environment fails with <code>No module named 'pip'</code></b></summary>
-
-Debian, Kali and Ubuntu package Python's `ensurepip` separately from `venv`, so
-a virtual environment can be created successfully and still contain no pip.
-`./stratus.sh install` detects this and rebuilds the environment, but if it
-tells you `ensurepip` itself is missing, install it:
-
-```bash
-sudo apt install -y python3-venv python3-pip
-```
-
-On some releases the package is tied to a specific Python version. Find it with:
-
-```bash
-apt search '^python3.*-venv$'
-```
-
-</details>
-
-### 3. Check everything is healthy
-
-Run this **before** starting anything. It is faster to be told what is wrong
-than to find out from a failure later:
-
-```bash
-./stratus.sh doctor
-```
-
-Twenty-plus checks on dependencies, permissions, storage, ports, the network,
-and whether guest confinement is actually available on this machine. Every
-failure comes with the command that fixes it.
-
-Two warnings are normal on a fresh machine — *no device identity yet* and *no
-server created yet*. Both are created the first time you host or join.
-
-### 4. Start it
-
-```bash
-./stratus.sh
-```
-
-That is the whole thing. One command opens a full-screen interface that walks
-you through hosting a server or joining someone else's — choosing a drive,
-naming the server, picking the network it runs on, setting a password, and
-picking how much of the machine guests may use.
-
-### 5. Stopping it
-
-The server keeps running when you close its terminal. That is deliberate — a
-machine people are relying on should not go down because someone shut a window.
-It does mean that closing that terminal leaves a server running with nothing on
-screen to stop it, and the next start refuses because only one may run at a
-time.
-
-This is the way back:
-
-```bash
-./stratus.sh stop
-```
-
-It stops the control server, stops every application it was hosting, and clears
-the record so you can start again. Nothing stored is deleted.
-
-To see what is running without stopping anything:
-
-```bash
-./stratus.sh stop --status
-```
-
-To stop only the hosted applications and leave the server up:
-
-```bash
-./stratus.sh stop --apps
-```
-
-<details>
-<summary><b>If you cannot see someone else's server</b></summary>
-
-Stratus searches in two ways, and the second is the one that matters.
-
-First it **broadcasts** on every network this machine is attached to. That is
-instant when it works — but many phone hotspots deliberately drop broadcasts.
-
-So it then **asks every reachable address directly.** A unicast packet is
-ordinary traffic: it gets routed, it crosses between subnets, and it passes the
-isolation rules that exist specifically to kill broadcasts. It covers your own
-networks plus the ranges a phone or router typically hands out, so **a server on
-a different network is still found** as long as packets can get there. Around
-1,500 addresses, a few seconds, capped so it can never turn into a long scan.
-
-Addresses you have joined before are asked first, so a familiar server appears
-immediately.
-
-From the command line:
-
-```bash
-./stratus.sh netcheck --scan
-```
-
-**The one thing no search can fix** is a machine with no address anything can
-route to:
-
-- **A virtual machine set to NAT can join, but cannot host.** It can open
-  connections outward, so it finds and joins other people's servers fine. But
-  nothing outside can reach *in*, so nobody will ever see a server you run on
-  it. Change the adapter to **Bridged** if you want to host.
-- **Hotspot client isolation** drops traffic between devices at the network
-  level. If `ping <their address>` fails, nothing running on either machine
-  changes that — use a normal Wi-Fi router.
-
-**You can always type the address by hand** on the Join screen. Ask the host for
-the address Stratus shows on their screen.
-
-</details>
+Today, sharing a file or running a small project for classmates means
+uploading it to someone else's cloud. That needs internet, an account and
+trust in a company. Stratus does the same job **inside the room**: the
+data never leaves the network, and nobody, not even the host, can read it.
 
 ---
 
-## What you can do with it
+## ✨ Features
 
-### Choose the network, and who gets in
+| | |
+|---|---|
+| **Private servers on a network you choose** | Host on a specific Wi-Fi or LAN, or on every network the laptop is on. Members find it automatically (broadcast, then a subnet scan if broadcast is blocked) or type the short **join code**. |
+| **Public or private, with a door policy** | Public servers are listed for everyone on the network; private ones answer nobody's search. Access can be open, need a **password**, or wait for the **host to approve** each person. |
+| **End-to-end encrypted chat** | General, one-to-one and group conversations, delivered live. Each message is sealed separately for every member (AES-256-GCM, with the key wrapped for each person using ECDH P-256 + HKDF). |
+| **Encrypted Drive** | My drive, Everyone, Friends and Group spaces, with upload, download, rename, delete and search. Filenames are encrypted too. |
+| **Friends** | Friend requests decide who you can share files with directly. |
+| **Project hosting with auto-detection** | Static sites, **Python** (Flask, FastAPI, Django, plain scripts), **Node.js** (Express and others), **Java** (single file, `src/` tree or plain Maven), plus a **SQLite** database built from `schema.sql`. No config file needed. |
+| **Dependencies fetched for you** | `requirements.txt`, the imports in the code, or `package.json` are read, and the packages are **downloaded while the host reviews the project**. A missing Node.js or JDK is downloaded as a portable build. |
+| **Honest refusals** | Go, Rust, C/C++, PHP, Ruby, .NET and the like are refused at once, with a clear reason. A desktop-window program (Tkinter, Pygame…) is refused too. |
+| **Sandboxed projects** | Each project runs as a **systemd user service** in its own box: it can't see the host's home folder, has a read-only system and private `/tmp`, and is held to **cgroup** limits on RAM, CPU and tasks. If Ubuntu blocks the full box, the project still gets its limits and the host is told how to fix it. |
+| **Limits sized to the laptop** | Low / Medium / High presets come from this machine's real RAM and cores. The review screen says *Fits*, *Needs more* (one-click allow) or *Too big for this laptop*. |
+| **A Bash toolkit** | Install, doctor, monitor, logs, backup, netcheck, service, servers and stop: nine scripts plus a shared library. |
+| **Zero setup** | First run installs everything by itself, asks for the administrator password **once**, and adds a Stratus icon to the Desktop and app menu. |
 
-When you host, Stratus lists the networks this computer is on by name —
-**"Wi-Fi · Bennett-Campus"**, **"LAN cable"** — and you click one (or *All
-networks*). No addresses to type. The server then runs only on that network.
+---
 
-| Server type | Who sees it | How people join |
-|---|---|---|
-| **Public** | Everyone on that network — it appears on their Join screen by itself | Click it. Enter the password if you set one |
-| **Private** | Nobody — it answers no searches and announces nothing | Type the **join code** (like `60N0-NQA4-XT`) and the password |
+## 📸 Screenshots
 
-Either type can also be set to **"I accept each person who asks to join"**.
-A new device then waits at the door; the host sees *who* is asking in the
-**Join requests** tab and presses **Let In** or **Turn Away**. A device that is
-waiting receives nothing — no messages are even encrypted for it.
+All screenshots are of the real application, running on the Ubuntu laptop with
+three members.
 
-A public server *announces* itself on the chosen network every two seconds
-(subnet broadcast, limited broadcast and multicast at once, because hotspots
-and campus Wi-Fi each drop a different one), so a server shows up on the Join
-screen the moment it starts, the way a Wi-Fi network shows up on a phone.
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/home-screen.png" alt="Home screen"><br><sub><b>Home</b>: host a new server, open one of yours, or join one on this network.</sub></td>
+<td width="50%"><img src="docs/screenshots/my-servers.png" alt="My Servers"><br><sub><b>My Servers</b>: every server on this laptop, its state, members and size.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/workspace-chat.png" alt="Encrypted chat"><br><sub><b>Chat</b>: the General room, groups and direct messages, end-to-end encrypted.</sub></td>
+<td><img src="docs/screenshots/workspace-group.png" alt="Group chat"><br><sub><b>Group chat</b>: a project team's private conversation.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/workspace-drive.png" alt="Encrypted drive"><br><sub><b>Drive</b>: private files, shared with everyone, with a friend or with a group.</sub></td>
+<td><img src="docs/screenshots/workspace-friends.png" alt="Friends"><br><sub><b>Friends</b>: requests, and who you can share with.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/workspace-apps.png" alt="Hosted applications"><br><sub><b>Apps</b>: members' projects running on the server, each with its own link.</sub></td>
+<td><img src="docs/screenshots/review-project.png" alt="Project review"><br><sub><b>Review</b>: the host sees what a project is, what it needs and whether it fits, then approves.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/dashboard-server.png" alt="Host dashboard"><br><sub><b>Host dashboard</b>: network, visibility, access, and limits sized to this laptop.</sub></td>
+<td><img src="docs/screenshots/dashboard-people.png" alt="Members"><br><sub><b>People &amp; Projects</b>: members, storage use, join and project requests.</sub></td>
+</tr>
+</table>
 
-A join code is just the address and port written in an alphabet with no
-easily-confused letters. It is not a secret: the password is.
+---
 
-### Encrypted chat
+## 🧩 How it works
 
-- **General**, **group**, and **one-to-one** conversations
-- **Read the same conversation from the terminal or a browser** — the website
-  is not a separate chat, it is the same encrypted messages decrypted in a
-  different place
-- **Attachments** from either side, encrypted for exactly the people in that
-  conversation
-- **Instant delivery** — a second connection waits on the host and is woken the
-  moment anyone sends a message, so replies appear immediately instead of on
-  the next poll
-- Unread badges, date separators, grouped message runs
-- A line at the top of every conversation naming **exactly who can read it**,
-  because that is the whole point
-- **Trust on first use** — if a member's encryption key ever changes, the client
-  stops rather than quietly accepting it
+<p align="center"><img src="docs/diagrams/architecture.png" alt="Architecture: members' terminal apps talk to the Stratus control server over TCP/JSON. The server applies access rules, stores ciphertext in SQLite and an encrypted file store, and runs member projects in systemd boxes. A Bash toolkit operates the host." width="90%"></p>
 
-### Encrypted drive
+- **One control server** (`core/server.py`) runs on the host laptop. Members
+  connect with the terminal app (`core/interface/`, built with Textual) over a
+  small length-prefixed JSON protocol on TCP port 5050.
+- **The server never holds a key.** It stores ciphertext plus the list of
+  devices each item was sealed for, and its access rules check that list on
+  every request.
+- **Projects go through a pipeline.** Detect → host review → download what it
+  needs → build in a box → start in a box → health check → link sent to the
+  member, or a plain-English reason if it failed.
+- **Bash operates the machine.** Installation, diagnostics, monitoring, logs,
+  backups, the network, the systemd service and stopping everything cleanly.
 
-- Upload anything up to 10 MB; **filenames are encrypted too**, not just contents
-- **Live transfer meter** — a progress bar with the real speed (MB/s) and time
-  left for every upload, download and chat attachment
-- Four scopes: **private**, **everyone on the server**, **one person**, or **a group**
-- Create groups and pick members while you are sharing, not in a separate screen
-- Navigate by **who a file is shared with** — your own files, a specific person,
-  a group, or everything
-- **Search decrypted filenames** without the host ever seeing them
-- Terminal and browser show the same drive with the same navigation
+### Joining a server
 
-### Web hosting
+<p align="center"><img src="docs/diagrams/join-sequence.png" alt="Join sequence: broadcast, reply with name and join code, subnet scan if broadcasts are blocked, hello with password and device keys, let in or wait for approval, then encrypted traffic." width="80%"></p>
 
-Upload a folder with a small manifest and it goes live:
+### End-to-end encryption
 
-```yaml
-name: My Portfolio
-runtime: static          # or python, or node
-start: python3 -m http.server $PORT
-```
+<p align="center"><img src="docs/diagrams/encryption-flow.png" alt="A message or file is encrypted once with a new random 256-bit key (AES-256-GCM). That key is wrapped separately for each chosen person with ECDH P-256 + HKDF + AES-GCM. The host stores only ciphertext and wrapped keys." width="90%"></p>
 
-- **Three runtimes** — static sites, Python, and Node.js with real build steps
-  (`pip install`, `npm ci`, and your own `build:` command)
-- **A live URL on the local network**, ready in seconds
-- **Start, stop, restart and read live logs** from the interface
-- **Send a project, the host decides** — a member sends a folder, the host sees
-  what it contains and what it does, and approves or denies it
-- **Checked before it is sent** — the Send screen shows the manifest, size and
-  the same warnings the host will see, so nothing is a surprise
-- **Five demo projects** in [`examples/`](examples/), one click away on the
-  Send screen: a Linux quiz with a scoreboard (Python), a notes board (static),
-  a live visitor counter (Node), and two hello-world starters
+### Running a member's project
 
-### Running the machine
+<p align="center"><img src="docs/diagrams/project-pipeline.png" alt="Project pipeline: member picks a folder or zip, Stratus detects it, the host reviews (fits, needs more RAM, or too big), then queued, built, started, health checked, and either running with a link or failed with a plain reason." width="75%"></p>
 
-Nine Bash tools, because this is a shell programming project:
+### The Bash toolkit
+
+Every command goes through one entry point, `./stratus.sh`:
 
 | Command | What it does |
 |---|---|
-| `./stratus.sh install` | Check and install every dependency, per distribution |
-| `./stratus.sh doctor` | 20+ health checks with plain-English fixes |
-| `./stratus.sh monitor` | Live dashboard — CPU, memory, disk, per-app resource use |
-| `./stratus.sh logs` | Follow, search and filter application and server logs |
+| `./stratus.sh` | Open Stratus (first run sets everything up by itself) |
+| `./stratus.sh doctor` | 40+ health checks with plain-English fixes |
+| `./stratus.sh monitor` | Live view of CPU, memory, disk and per-app resource use (`--watch`) |
+| `./stratus.sh logs` | Log sizes, errors and activity; `--rotate` compresses old logs |
 | `./stratus.sh backup` | Create, list, verify and restore snapshots of a server |
-| `./stratus.sh netcheck` | Address, subnet, ports, firewall and reachability checks |
-| `./stratus.sh service` | Install Stratus as a hardened systemd user service |
-| `./stratus.sh servers` | List servers, scan a drive for others, remove or delete one |
-| `./stratus.sh stop` | Stop the server and its applications; recover from a closed terminal |
+| `./stratus.sh netcheck` | Address, subnet, ports, firewall and reachability; `--fix` opens ports |
+| `./stratus.sh service install` | Start the server automatically at boot (systemd user service) |
+| `./stratus.sh servers` | My Servers; `--list`, `--scan PATH`, `--forget N`, `--delete N` as text |
+| `./stratus.sh stop` | Stop the server and every project cleanly (`--status` to just look) |
+| `./stratus.sh setup` | Ask again for the one-time administrator step |
+| `./stratus.sh install` | Re-run the installer by hand (normally automatic) |
+| `./stratus.sh test` | Run the automated test suite |
 
-Every one answers `--help`, and there is a line-by-line explanation of all of
-them in **[docs/GUIDE.md](docs/GUIDE.md)**.
-
----
-
-## How it fits together
-
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="Stratus architecture" width="100%">
-</p>
-
-The host runs a small control server speaking length-prefixed JSON over TCP. It
-decides **membership** — who may read what — and stores what it is given. It has
-no way to read any of it.
-
-Both front-ends go through the **same membership module**, so the website can
-never accidentally be more permissive than the terminal. That is the kind of gap
-that quietly turns into a data leak, so the rules live in exactly one file.
-
-### The encryption
-
-<p align="center">
-  <img src="docs/images/encryption.svg" alt="How Stratus encrypts a message" width="100%">
-</p>
-
-Every message and file is encrypted **once** with a fresh random content key.
-That key is then wrapped **separately for each authorised reader** using
-ephemeral P-256 ECDH, HKDF-SHA256, and AES-256-GCM.
-
-P-256 and AES-GCM were not chosen at random. Browsers implement both natively in
-WebCrypto, so the website uses the **same envelope format** as the terminal with
-no hand-written cryptography anywhere. That is the thing that makes one
-conversation readable from both places.
-
-**Browser access** is the interesting problem: the website needs your private
-key, but sending it through the host would defeat the entire design. So the key
-is sealed with a passphrase the host never sees — PBKDF2-SHA256 at 600,000
-iterations, then AES-256-GCM. The host stores a blob it cannot open and hands it
-back on request. Your browser unseals it locally.
-
-Full detail in **[docs/SECURITY.md](docs/SECURITY.md)**.
+Every script answers `--help`. **[docs/GUIDE.md](docs/GUIDE.md)** explains each
+one line by line.
 
 ---
 
-## Security
+## 🔒 Security
 
-The project was reviewed before publication. **Five real issues were found and
-fixed** — each one reproduced first, rather than guessed at, and each with a
-regression test that was verified to fail against the original code.
+- **End-to-end encryption.** AES-256-GCM for content and ECDH P-256 + HKDF to
+  wrap each content key per recipient. Filenames are encrypted too. The host
+  can see *who* talks and *when*, never *what*.
+- **The host is only an admin from its own seat.** Admin rights need both a
+  connection from the host machine itself *and* the host's own device
+  identity. A hosted app on the same laptop doesn't get admin rights.
+- **Projects are boxed.** Builds (`pip install`, `npm install`, `javac`) and
+  running apps are both confined. They can't see `~/.config/stratus`, the host's
+  documents or other processes, and are held to RAM/CPU/task limits.
+- **Safe uploads.** Archives are checked for path traversal, symlinks,
+  hardlinks and decompression bombs before a single byte is written.
+- **A review screen, not a virus scanner.** It shows what an upload *does*
+  (reads outside its folder, starts programs, sends data out), so the host
+  makes an informed decision. It doesn't claim to detect malware.
+- **Door policy.** Public or private servers, with a password and/or host
+  approval for each new member. Members can be kicked, banned or removed.
 
-| Issue | Severity | Fixed by |
-|---|---|---|
-| Path traversal through a client-chosen device id | High | Validating the id where a device enters the system |
-| A hosted app could become the host (loopback = admin, token readable in `/proc`) | High | Admin bound to the host's own device, token moved to a private file, `/proc` hidden from guests |
-| Build steps (`pip install`, `npm install`, `build:`) ran outside the sandbox | High | Confining the build, not only the finished app |
-| Script injection through an HTML attribute | Medium | Escaping quotes as well as angle brackets |
-| Join token written into the systemd unit | Low | A separate file, referenced by path |
-
-Defences that were already in place and verified:
-
-- **Uploaded archives** are checked for path traversal, symlinks, hardlinks and
-  decompression bombs before a single byte is written
-- **Confinement fails closed** — if the machine cannot confine a guest app,
-  Stratus refuses to run it rather than running it unprotected
-- **A review screen, not a virus scanner** — it reports what an upload *does*
-  (reads outside its folder, starts programs, sends data out) so approval is an
-  informed decision. It does not pretend to detect malware, because fresh
-  malicious code matches no signature and claiming otherwise is worse than
-  saying nothing
-- **Join by network range** — restrict which addresses may connect at all, so
-  not everyone on the Wi-Fi can even reach the door
-
-**[docs/SECURITY.md](docs/SECURITY.md)** documents all of this, including six
-**known limitations** stated plainly — most importantly that messages are
-encrypted but **not signed**, so confidentiality holds against a malicious host
-but authorship does not.
+**[docs/SECURITY.md](docs/SECURITY.md)** has the full threat model and the
+issues found and fixed in review. It also lists the known limitations, most
+importantly that messages are encrypted but **not signed**.
 
 ---
 
-## Project layout
+## 🗂 Project layout
 
 ```
-stratus.sh              One entry point for everything
-shell/                  2767 lines of Bash — the operations toolkit
-  ├── lib/common.sh     Shared colours, logging, guards, helpers
-  ├── install.sh        Dependency detection and installation
+stratus.sh              One entry point for everything (self-installs on first run)
+shell/                  The Bash toolkit
+  ├── lib/common.sh     Shared colours, logging, guards and helpers
+  ├── install.sh        First-run setup: venv, packages, runtimes, launcher
+  ├── system-setup.sh   The one root step (packages, AppArmor userns, linger)
   ├── doctor.sh         Health checks
   ├── monitor.sh        Live resource dashboard
-  ├── logs.sh           Log viewing and search
+  ├── logs.sh           Log viewing and rotation
   ├── backup.sh         Snapshot and restore
   ├── netcheck.sh       Network diagnostics
   ├── service.sh        systemd service installation
   ├── servers.sh        Multi-server management
-  └── stop.sh           Stop a running server and its applications
-core/                   The platform
-  ├── security/         Envelope encryption, identity, passphrase sealing
+  ├── stop.sh           Stop a server and its projects cleanly
+  └── assets/           The launcher icon
+core/                   The platform (Python)
+  ├── security/         Envelope encryption and device identity
   ├── platform/         Database, membership rules, wire protocol, session
-  ├── system/           Storage, sandbox, deployment, network, registry
+  ├── system/           Storage, sandbox, deployment, detection, prefetch,
+  │                     portable runtimes, presets, network, Wi-Fi, registry
   ├── interface/        The Textual terminal application
   ├── server.py         The control server
-  └── client.py         The joining client
-web/                    The two built-in websites
-  ├── chat/             Flask + WebCrypto
-  └── drive/            Flask + WebCrypto
-tests/                  274 tests
-docs/                   Guide, architecture, hosting, security, testing
-examples/               Two ready-to-deploy sample projects
+  └── client.py         Command-line client
+tests/                  414 automated tests (+ small fixture projects)
+docs/                   Guide, architecture, hosting, security, testing,
+                        screenshots and diagrams
 ```
-
-Every folder has its own `README.md` explaining what lives there and why.
-
----
-
-## Documentation
 
 | Document | What it covers |
 |---|---|
-| **[docs/GUIDE.md](docs/GUIDE.md)** | Every folder and every script, explained line by line |
+| **[docs/GUIDE.md](docs/GUIDE.md)** | Every folder and every script, explained |
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | How the pieces fit and why they were split that way |
-| **[docs/HOSTING.md](docs/HOSTING.md)** | Writing and deploying your own project |
+| **[docs/HOSTING.md](docs/HOSTING.md)** | Writing and sending your own project |
 | **[docs/SECURITY.md](docs/SECURITY.md)** | Threat model, encryption design, review findings, limitations |
-| **[docs/TESTING.md](docs/TESTING.md)** | How the tests are organised and how to run them |
+| **[docs/TESTING.md](docs/TESTING.md)** | How the tests are organised, and the manual checklist |
 
 ---
 
-## Running the tests
+## 🧪 Testing
+
+**414 automated tests**: encryption, membership rules, the wire protocol,
+detection of every project type, the deployment pipeline, the sandbox
+fallbacks, network discovery, the terminal interface, and every shell script
+(syntax, strict mode, `--help`, exit codes).
 
 ```bash
-./stratus.sh test
+./stratus.sh test                  # built-in runner (unittest)
+python3 -m pytest tests            # or with pytest, if installed
 ```
 
-274 tests covering the encryption (including **Python ↔ JavaScript interop**,
-proved by running the real browser crypto under Node), the membership rules,
-the wire protocol, archive safety, the sandbox, drive discovery, the terminal
-interface, and every security fix listed above.
+The suite was also checked end to end on Ubuntu with a second identity. Flask,
+plain Python, Express, plain Node.js, Java, static sites and a SQLite project were
+sent, approved, built with their downloaded packages and reached **Running**
+with HTTP 200. Go and C++ projects were refused.
+
+### What Stratus does not try to do
+
+- **Defend against a hostile host with physical access.** It can't read stored
+  messages, but it controls the software it runs.
+- **Hide metadata.** Who talks to whom, and when, is visible to the host. Only
+  the content is protected.
+- **Detect malware.** The review screen informs; it doesn't certify.
+- **Replace a real cloud provider.** It's deliberately local and small.
 
 ---
 
-## Scope and honesty about it
+## 👥 Team
 
-**What this is:** a working private cloud for a room of people who already trust
-each other with a shared computer. A classroom, a lab, a hostel floor, a team
-working offline.
-
-**What this is not:** a replacement for a real cloud provider. It is deliberately
-local-network, deliberately small, and the limitations are written down rather
-than hidden.
-
-Specific things it does **not** do, and does not claim to:
-
-- **Defend against a hostile host with physical access.** The host controls the
-  machine. It cannot read stored messages, but it could modify the software it
-  serves.
-- **Hide metadata.** The host necessarily knows who is in a conversation and
-  when. Only content is protected — this is the design, not an oversight.
-- **Detect malware.** See the review screen note above.
-- **Run on Windows or macOS.** Linux only, and it says so rather than half-working.
-
----
-
-## Team
-
-**Group project — CSET-213 Linux & Shell Programming, Bennett University**
+**Group project: CSET-213 Linux & Shell Programming, Bennett University**  
 Supervisor: **Nitin Shukla**
 
 | Name | Enrolment |
@@ -489,6 +259,87 @@ Supervisor: **Nitin Shukla**
 
 ---
 
-## Licence
+## ⬇ Download & run
 
-Coursework for Bennett University. Not licensed for redistribution.
+Stratus runs on **Linux** (Ubuntu, Debian, Linux Mint, Kali, Pop!_OS, Fedora,
+Arch, Manjaro, openSUSE…). It needs only **Python 3.10+** and **git** (or a web
+browser to download the ZIP). Everything else is set up automatically.
+
+### Step 1: Get the code
+
+**Option A: clone with git** (recommended, easy to update later)
+
+```bash
+git clone https://github.com/Shaurya1510/stratus.git
+cd stratus
+```
+
+To update later, run `git pull` inside the folder.
+
+**Option B: download the ZIP** (no git needed)
+
+1. On this GitHub page, click the green **Code** button → **Download ZIP**.
+2. Unzip it and open a terminal in the folder:
+
+```bash
+cd ~/Downloads
+unzip stratus-main.zip
+cd stratus-main
+```
+
+### Step 2: Make sure Python and git are there
+
+Most distributions already have them. If not, run the line for your system:
+
+| Distribution | Command |
+|---|---|
+| Ubuntu · Debian · Linux Mint · Kali · Pop!_OS · Zorin | `sudo apt update && sudo apt install -y git python3 python3-venv` |
+| Fedora · RHEL · CentOS Stream · Rocky · Alma | `sudo dnf install -y git python3` |
+| Arch · Manjaro · EndeavourOS | `sudo pacman -S --needed git python` |
+| openSUSE (Leap / Tumbleweed) | `sudo zypper install -y git python3` |
+
+### Step 3: Run it
+
+```bash
+./stratus.sh
+```
+
+That's all. **The first run sets everything up by itself:**
+
+- creates its own Python environment in `.runtime/` and installs its packages
+- asks for your password **once** (a pop-up window, or in the terminal) to install
+  any missing system packages, allow the project sandbox, and keep the server
+  running after you log out. It remembers your answer, and saying no is fine.
+- downloads a portable **Node.js** or **JDK** if your laptop doesn't have one
+- adds a **Stratus icon** to your Desktop and app menu, so next time you can
+  just double-click it
+
+Then the Stratus home screen opens: **Host a New Server** on this laptop, or
+**Join a Server on this network**.
+
+> If you see `Permission denied` (a ZIP sometimes loses the executable bit),
+> run `bash stratus.sh` once and it fixes itself.
+
+### Everyday commands
+
+```bash
+./stratus.sh              # open Stratus
+./stratus.sh doctor       # check everything is healthy
+./stratus.sh servers      # your servers: start, stop, dashboard, workspace
+./stratus.sh stop         # stop the server and all projects
+./stratus.sh test         # run the test suite
+```
+
+### Troubleshooting
+
+| You see | Do this |
+|---|---|
+| *"Member projects get RAM and CPU limits but are not hidden from your files"* | Ubuntu 23.10+ blocks the full sandbox. Run `./stratus.sh setup` and accept, or by hand: `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`, then `echo kernel.apparmor_restrict_unprivileged_userns=0 \| sudo tee /etc/sysctl.d/60-stratus-userns.conf` |
+| The server stops when you log out | `sudo loginctl enable-linger $USER` (or `./stratus.sh setup`) |
+| *"needs packages from the internet"* | The host laptop needs internet once to download a project's packages. Projects with no dependencies build fully offline. |
+| Others can't find your server | `./stratus.sh netcheck --fix`, or share the **join code** shown on the dashboard |
+| Anything else | `./stratus.sh doctor` tells you what is wrong and how to fix it |
+
+---
+
+<p align="center"><sub>Coursework for Bennett University · CSET-213 Linux &amp; Shell Programming · Not licensed for redistribution.</sub></p>

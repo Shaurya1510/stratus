@@ -167,7 +167,22 @@ def main() -> None:
         from core.interface.app import ClientTUI
     except ImportError:
         ClientTUI = None
+    import sys
     if ClientTUI is not None:
+        if "--local" in sys.argv[1:]:
+            # The host's own workspace: join the server running on this machine
+            # without typing its address and password again.
+            import json as _json
+            from core.platform.session import probe
+            config = Path.home() / ".config" / "stratus" / "active-server.json"
+            try:
+                entry = _json.loads(config.read_text(encoding="utf-8"))
+                session = probe("127.0.0.1", int(entry["port"]), entry.get("token", ""))
+                session.server_name = f"{entry.get('name', 'Stratus')} (this laptop)"
+            except Exception as exc:
+                raise SystemExit(f"Could not join the server on this laptop: {exc}")
+            ClientTUI(client=session).run()
+            return
         ClientTUI().run()
         return
     print("Textual is unavailable; using the basic compatibility menu.")

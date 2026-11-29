@@ -292,7 +292,17 @@ fi
 section "10. Application confinement"
 
 if have systemd-run && [[ -n "${XDG_RUNTIME_DIR:-}" ]] && systemctl --user is-system-running >/dev/null 2>&1; then
-    check_pass "systemd user services available — guest applications are confined"
+    # Ask the same probe the server uses: user services alone do not mean the
+    # box works (Ubuntu's AppArmor userns restriction silently disables it).
+    box="$(cd "$STRATUS_ROOT" && "$STRATUS_PYTHON" -c 'from core.system import sandbox; print(sandbox.mode())' 2>/dev/null || echo unknown)"
+    case "$box" in
+        full)   check_pass "Guest applications are locked in (they cannot see your files)" ;;
+        limits) check_warn "Guest applications get RAM/CPU limits but can see your home folder"
+                note "Ubuntu blocks the full box. Allow it with:"
+                note "  sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0"
+                note "  echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/60-stratus-userns.conf" ;;
+        *)      check_warn "Could not test the application box (probe result: $box)" ;;
+    esac
     units="$(systemctl --user list-units 'stratus-*' --no-legend 2>/dev/null | wc -l)"
     check_pass "Stratus service units currently active: $units"
 else

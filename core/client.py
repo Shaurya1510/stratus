@@ -18,8 +18,10 @@ def bundle_project(project: Path) -> bytes:
         archive = Path(temp.name)
     try:
         with tarfile.open(archive, "w:gz") as output:
+            skip = {".git", "node_modules", "__pycache__", ".venv", "venv"}
             for path in project.rglob("*"):
-                if ".git" not in path.parts and path.is_file(): output.add(path, arcname=path.relative_to(project))
+                if path.is_file() and not skip.intersection(path.relative_to(project).parts):
+                    output.add(path, arcname=path.relative_to(project))
         return archive.read_bytes()
     finally: archive.unlink(missing_ok=True)
 

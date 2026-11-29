@@ -20,19 +20,17 @@ Run `./stratus.sh test` first; it must report OK before manual testing.
 9. Escape goes back exactly one level from every screen.
 10. Resize the terminal window: no screen breaks or overlaps.
 
-## Websites
+## Member projects
 
-1. In the terminal choose **Browser Access** and set a passphrase.
-2. Open **Hosted Applications**, select `stratus-chat`, press **Open in Browser**.
-   A browser opens and asks for that passphrase.
-3. Messages sent in the terminal appear on the website, and messages sent on the
-   website appear in the terminal.
-4. Inspect the database and confirm no plaintext:
+1. From a second identity, send a folder or `.zip` for each kind: a static
+   site, a Flask app, an Express app, a Java program and a project with
+   `schema.sql`. Each appears under the host's **Project requests**.
+2. **Review** shows the detected runtime, its dependencies (already being
+   downloaded) and whether it fits this laptop. Approve it.
+3. Each reaches **Running** and its link answers in a browser (HTTP 200).
+4. Send a Go or C++ project: it is refused at once with the reason.
+5. Confirm no plaintext in the database:
    `sqlite3 <storage>/platform/stratus.db 'select payload from encrypted_messages limit 1;'`
-5. Reuse the same sign-in link a second time: it must be refused.
-6. Enter a wrong passphrase in the browser: it must refuse and not load messages.
-7. Do the same for `stratus-drive`: upload in the browser, download in the
-   terminal, and the reverse.
 
 ## Confinement
 

@@ -32,7 +32,7 @@ lists the keys that work on the current screen.
 
 ## Screens
 
-Join → Dashboard → Chat, Drive, Applications, Members, Deploy, Browser Access.
+Home → My Servers / Host / Join → Workspace: Chats, Drive, Apps, Friends, Members.
 Plus the host dashboard with live tables and the approval review, and the
 first-run drive picker.
 

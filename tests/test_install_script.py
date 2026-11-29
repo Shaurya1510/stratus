@@ -8,6 +8,7 @@ already exists", and then died on the first pip call with a traceback.
 These run the real script against a stub environment, so they exercise the
 control flow rather than asserting on the source text.
 """
+import os
 import platform
 import shutil
 import subprocess
@@ -131,6 +132,7 @@ class InstallScriptTests(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux",
                          "install.sh deliberately refuses to run anywhere but Linux")
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "install.sh refuses to run as root, by design")
     def test_check_only_changes_nothing(self):
         """--check must never create the environment it is reporting on."""
         outcome = self.run_bash("./shell/install.sh --check")
@@ -152,6 +154,7 @@ class StopScriptTests(unittest.TestCase):
         return subprocess.run([BASH, "-c", script], cwd=str(ROOT),
                               capture_output=True, text=True, timeout=60)
 
+    @unittest.skipUnless(shutil.which("git") and (ROOT / ".git").exists(), "needs git and a git checkout")
     def test_the_script_exists_and_is_executable_in_git(self):
         self.assertTrue(self.SCRIPT.is_file())
         modes = subprocess.run(["git", "ls-files", "-s", "shell/stop.sh"],

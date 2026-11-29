@@ -1,0 +1,12 @@
+body { font-family: system-ui, sans-serif; background: #0b1020; color: #e9ecf5; max-width: 860px; margin: 0 auto; padding: 24px 16px; }
+header { border-bottom: 1px solid #394267; padding-bottom: 16px; }
+h1 { color: #9b8cff; margin-bottom: 4px; }
+h2 { color: #7ee2a8; }
+a { color: #a99dff; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+article { background: #141a30; border: 1px solid #394267; border-radius: 10px; padding: 12px 16px; }
+.skills { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
+.skills li { background: #222a48; border-radius: 999px; padding: 6px 12px; }
+input { padding: 8px; border-radius: 6px; border: 1px solid #394267; background: #101526; color: #e9ecf5; margin-right: 6px; }
+button { background: #7667ef; color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; }
+footer { margin-top: 40px; color: #7d86a8; font-size: 14px; }

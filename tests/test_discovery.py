@@ -408,7 +408,11 @@ class MalformedInputTests(unittest.TestCase):
             self.assertEqual(discovery.candidate_addresses(deep=False), [])
 
     def test_unroutable_and_malformed_addresses_do_not_stop_a_sweep(self):
-        found = discovery.sweep(["999.999.999.999", "", "not-an-ip"], 5051, timeout=0.3)
+        # A port nothing listens on, so a real server on this machine cannot answer.
+        import socket
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0)); unused = probe.getsockname()[1]
+        found = discovery.sweep(["999.999.999.999", "", "not-an-ip"], unused, timeout=0.3)
         self.assertEqual(found, {})
 
     def test_a_failed_neighbour_is_not_probed(self):

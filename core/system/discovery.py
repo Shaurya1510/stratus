@@ -33,6 +33,7 @@ nothing outside can reach it, so it cannot usefully *host* one.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import select
 import socket
@@ -443,6 +444,11 @@ def neighbours() -> list[str]:
     return found
 
 
+def _is_ipv4(address) -> bool:
+    try: return isinstance(ipaddress.ip_address(str(address)), ipaddress.IPv4Address)
+    except ValueError: return False
+
+
 def sweep(addresses: list[str], discovery_port: int, timeout: float,
           results: dict | None = None) -> dict:
     """Probe each address directly and collect whatever answers.
@@ -478,6 +484,10 @@ def sweep(addresses: list[str], discovery_port: int, timeout: float,
         for start in range(0, len(addresses), burst):
             if time.monotonic() >= deadline: break
             for address in addresses[start:start + burst]:
+                # An empty or malformed address must not be probed: sendto("")
+                # means "this machine", which made a sweep of garbage report
+                # whatever server happened to run here.
+                if not _is_ipv4(address): continue
                 try: sock.sendto(DISCOVERY_MESSAGE, (address, discovery_port))
                 except OSError: continue
             time.sleep(0.05)

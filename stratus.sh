@@ -20,13 +20,18 @@ cd "$STRATUS_ROOT"
 
 source "$STRATUS_ROOT/shell/lib/common.sh"
 
+# Copied from a zip or a Windows drive, the scripts may have lost their
+# executable bits; put them back quietly so every tool and the launcher work.
+chmod +x "$STRATUS_ROOT/stratus.sh" "$STRATUS_SHELL_DIR"/*.sh 2>/dev/null || true
+
 usage() {
     cat <<'EOF'
 
   STRATUS — a private cloud for your local network
 
   SETUP
-    ./stratus.sh install         Install dependencies and prepare this machine
+    ./stratus.sh install         Install dependencies (done automatically on first run)
+    ./stratus.sh setup           Ask again for the one-time administrator step
     ./stratus.sh doctor          Diagnose problems (run this first when stuck)
 
   USING IT
@@ -43,7 +48,8 @@ usage() {
     ./stratus.sh backup          Back up all server data
     ./stratus.sh netcheck        Check the network; --fix opens firewall ports
     ./stratus.sh service install Run the server automatically at boot
-    ./stratus.sh servers         List the servers on this machine
+    ./stratus.sh servers         My Servers: start, stop, dashboard, workspace
+    ./stratus.sh servers --list  List the servers on this machine as text
     ./stratus.sh stop --status   Show what is running without stopping it
 
   DEVELOPMENT
@@ -61,11 +67,15 @@ EOF
 # so it is created lazily rather than on every invocation.
 # -----------------------------------------------------------------------------
 ensure_python() {
-    if [[ -x "$STRATUS_PYTHON" ]]; then
+    # First run, or requirements changed since the last install: set the
+    # machine up now, then carry on with what was asked. Nobody has to know
+    # that an install step exists.
+    local stamp="$STRATUS_ROOT/.runtime/installed"
+    if [[ -x "$STRATUS_PYTHON" && -f "$stamp" && ! "$STRATUS_ROOT/requirements.txt" -nt "$stamp" ]]; then
         return 0
     fi
-    warn "Python environment not found — setting it up now"
-    exec "$STRATUS_SHELL_DIR/install.sh"
+    info "Setting Stratus up on this computer (first run only)…"
+    bash "$STRATUS_SHELL_DIR/install.sh" --yes || die "Setup did not finish; see the messages above."
 }
 
 # Python entry points are package modules, so they must run from the project
@@ -81,15 +91,22 @@ command="${1:-}"
 
 case "$command" in
     # ---- shell tooling ------------------------------------------------------
-    install)   exec "$STRATUS_SHELL_DIR/install.sh"  "$@" ;;
-    doctor)    exec "$STRATUS_SHELL_DIR/doctor.sh"   "$@" ;;
-    monitor)   exec "$STRATUS_SHELL_DIR/monitor.sh"  "$@" ;;
-    logs)      exec "$STRATUS_SHELL_DIR/logs.sh"     "$@" ;;
-    backup)    exec "$STRATUS_SHELL_DIR/backup.sh"   "$@" ;;
-    netcheck)  exec "$STRATUS_SHELL_DIR/netcheck.sh" "$@" ;;
-    service)   exec "$STRATUS_SHELL_DIR/service.sh"  "$@" ;;
-    servers)   exec "$STRATUS_SHELL_DIR/servers.sh"   "$@" ;;
-    stop)      exec "$STRATUS_SHELL_DIR/stop.sh"      "$@" ;;
+    install)   exec bash "$STRATUS_SHELL_DIR/install.sh"  "$@" ;;
+    # Offer the one-time administrator step again (shell/system-setup.sh).
+    setup)     rm -f "$STRATUS_CONFIG_DIR/system-setup.asked"
+               exec bash "$STRATUS_SHELL_DIR/install.sh" "$@" ;;
+    doctor)    exec bash "$STRATUS_SHELL_DIR/doctor.sh"   "$@" ;;
+    monitor)   exec bash "$STRATUS_SHELL_DIR/monitor.sh"  "$@" ;;
+    logs)      exec bash "$STRATUS_SHELL_DIR/logs.sh"     "$@" ;;
+    backup)    exec bash "$STRATUS_SHELL_DIR/backup.sh"   "$@" ;;
+    netcheck)  exec bash "$STRATUS_SHELL_DIR/netcheck.sh" "$@" ;;
+    service)   exec bash "$STRATUS_SHELL_DIR/service.sh"  "$@" ;;
+    servers)
+        # On its own it opens My Servers; with options it is the plain listing.
+        if [[ $# -eq 0 && -t 1 ]]; then require_linux; run_python core.interface.setup --servers
+        else exec bash "$STRATUS_SHELL_DIR/servers.sh" "$@"; fi
+        ;;
+    stop)      exec bash "$STRATUS_SHELL_DIR/stop.sh"      "$@" ;;
 
     # ---- the platform itself ------------------------------------------------
     terminal)  require_linux; run_python core.interface.terminal "$@" ;;

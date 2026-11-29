@@ -62,8 +62,11 @@ recorded_pid() {
 # Every Stratus control server this user is running. `pgrep -u` restricts the
 # search to our own processes: killing another user's is neither wanted nor
 # permitted, and matching on the command line alone could find theirs.
+# The pattern is anchored to a Python interpreter running the module, so a
+# shell, editor or grep whose command line merely mentions core.server is
+# never mistaken for a server (and killed).
 running_servers() {
-    pgrep -u "$(id -u)" -f "core\.server" 2>/dev/null || true
+    pgrep -u "$(id -u)" -f '^[^ ]*python[0-9.]* -m core\.server( |$)' 2>/dev/null || true
 }
 
 # Hosted applications run as transient systemd user units named stratus-<id>.
@@ -167,21 +170,28 @@ fi
 
 section "Stopping"
 
-# Applications first. Stopping the server first would leave them running with
-# nothing supervising them, and the next server would find their ports taken.
-for unit in "${app_units[@]}"; do
-    [[ -z "$unit" ]] && continue
-    if systemctl --user stop "$unit" 2>/dev/null; then
-        ok "Stopped $unit"
-    else
-        warn "Could not stop $unit"
-    fi
-    # A unit that failed rather than exited stays in the manager's list and
-    # blocks a later start under the same name.
-    systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
-done
+stop_app_units() {
+    local unit
+    for unit in "$@"; do
+        [[ -z "$unit" ]] && continue
+        if systemctl --user stop "$unit" 2>/dev/null; then
+            ok "Stopped $unit"
+        else
+            warn "Could not stop $unit"
+        fi
+        # A unit that failed rather than exited stays in the manager's list and
+        # blocks a later start under the same name.
+        systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+    done
+}
 
-if (( ! APPS_ONLY )); then
+if (( APPS_ONLY )); then
+    stop_app_units "${app_units[@]}"
+else
+    # The server first. On SIGTERM it stops every application itself and
+    # records each as Stopped. Stopping the units first made the still-running
+    # server see its apps die, count each as a crash, restart it once and, on
+    # the next stop, mark it Failed although nothing had gone wrong.
     for pid in "${server_pids[@]}"; do
         [[ -z "$pid" ]] && continue
         if stop_pid "$pid"; then
@@ -190,6 +200,11 @@ if (( ! APPS_ONLY )); then
             warn "Could not stop process $pid — try: kill -9 $pid"
         fi
     done
+
+    # Anything the server could not stop (or a server that was already gone)
+    # is swept up here, so no application keeps running unsupervised.
+    mapfile -t app_units < <(running_apps)
+    stop_app_units "${app_units[@]}"
 
     # The service unit, if this machine runs Stratus that way.
     if systemctl --user is-active stratus-server.service >/dev/null 2>&1; then

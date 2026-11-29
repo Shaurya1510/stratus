@@ -83,12 +83,83 @@ def is_server_directory(storage: str | Path) -> bool:
     left over from an older layout, and a wrong entry would otherwise destroy
     whatever it happened to name. Three things must all hold: the server's own
     config file is present, and the directory sits exactly where Stratus puts
-    its servers, at <mount>/StratusData/servers/<slug>.
+    its servers, at <mount>/StratusData/servers/<slug> (or, on this
+    computer's own drive, ~/.local/share/stratus/servers/<slug>).
     """
     path = Path(storage)
     if not path.is_dir(): return False
     if not (path / "config" / "storage.json").is_file(): return False
-    return path.parent.name == SERVERS_DIR and path.parent.parent.name == DATA_ROOT
+    if path.parent.name == SERVERS_DIR and path.parent.parent.name == DATA_ROOT: return True
+    # A server kept on this computer's own drive lives in the user's profile
+    # instead (see storage.initialize_server_root): ~/.local/share/stratus/servers/<slug>.
+    home_servers = Path.home() / ".local" / "share" / "stratus" / SERVERS_DIR
+    try: return path.resolve().parent == home_servers.resolve()
+    except OSError: return False
+
+
+def runtime_root() -> Path:
+    import os
+    return Path(os.environ.get("STRATUS_RUNTIME_ROOT", Path.home() / ".local" / "share" / "stratus" / "runtimes")).expanduser()
+
+
+def stop_server_apps(path: Path) -> list[str]:
+    """Stop every process belonging to a server's apps. Returns the apps' deployment ids.
+
+    Two sources, because a server that was killed leaves no reliable record:
+    the pids in its database, and any process started from the app's own
+    folders (its source under the server, or its environment under runtimes).
+    """
+    from core.system import linux
+    import sqlite3
+    folder = path / "deployments"
+    ids = sorted(item.name for item in folder.iterdir() if item.is_dir()) if folder.is_dir() else []
+    pids: set[int] = set()
+    database = path / "platform" / "stratus.db"
+    if database.is_file():
+        try:
+            connection = sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True, timeout=2)
+            try: pids.update(int(row[0]) for row in connection.execute("SELECT pid FROM deployments WHERE pid IS NOT NULL"))
+            finally: connection.close()
+        except sqlite3.Error:
+            pass
+    import os
+    places = [str(path.resolve()) + os.sep] + [str((runtime_root() / item).resolve()) + os.sep for item in ids]
+    for pid, described in _processes():
+        if any(place in described for place in places): pids.add(pid)
+    for pid in pids:
+        try:
+            if linux.process_exists(pid): linux.stop_process_tree(pid)
+        except Exception:
+            pass
+    return ids
+
+
+def _processes() -> list[tuple[int, str]]:
+    """(pid, its program, working folder and command line) for every process /proc shows us."""
+    import os
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid(): continue
+        parts = []
+        for link in ("exe", "cwd"):
+            try: parts.append(os.readlink(entry / link) + os.sep)
+            except OSError: pass
+        try: parts.append((entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"))
+        except OSError: pass
+        if parts: found.append((int(entry.name), " ".join(parts)))
+    return found
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete a folder, waiting briefly for files a just-stopped process still holds."""
+    for attempt in range(10):
+        try:
+            shutil.rmtree(path); return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt == 9: raise
+            time.sleep(0.5)
 
 
 def delete_server(storage: str) -> dict:
@@ -112,7 +183,15 @@ def delete_server(storage: str) -> dict:
     if path.is_dir():
         if not is_server_directory(path):
             raise ValueError(f"{storage} does not look like a Stratus server, so nothing was deleted")
-        shutil.rmtree(path)
+        # Its apps may still be running (left behind by a server that was
+        # killed); they hold files open, and would keep running with no server.
+        deployments = stop_server_apps(path)
+        _remove_tree(path)
+        runtimes = runtime_root()
+        for deployment_id in deployments:
+            # Each app's virtual environment lives outside the server folder.
+            target = runtimes / deployment_id
+            if target.parent == runtimes and target.is_dir(): shutil.rmtree(target, ignore_errors=True)
         erased = True
 
     # The list entry goes either way, otherwise a server with an unplugged drive
@@ -208,14 +287,15 @@ def running_server() -> dict | None:
 
     Only one may run at a time: a second would collide on the control port and
     the two would fight over discovery. The recorded process id is checked
-    against /proc rather than trusted, because a crash or a reboot leaves the
-    file behind.
+    against the running processes rather than trusted, because a crash or a
+    reboot leaves the file behind, so /proc is asked.
     """
+    from core.system.linux import process_exists
     entry = active_server()
     if not entry: return None
     pid = entry.get("pid")
     if not pid: return None
-    return entry if Path(f"/proc/{pid}").exists() else None
+    return entry if process_exists(pid) else None
 
 
 # ------------------------------------------------------------ joined servers

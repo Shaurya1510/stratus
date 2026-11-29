@@ -1,4 +1,4 @@
-"""Envelope encryption shared by the terminal and the browser clients.
+"""End-to-end envelope encryption for messages and files.
 
 Every message and file is encrypted once with a random content key, and that
 content key is wrapped separately for each authorised recipient. The host only
@@ -8,11 +8,7 @@ Two envelope versions exist:
 
 * Version 1 — X25519 + HKDF-SHA256 + ChaCha20-Poly1305. Written by earlier
   builds; still decrypted so existing servers keep working.
-* Version 2 — P-256 ECDH + HKDF-SHA256 + AES-256-GCM, and the format written
-  today. Browsers cannot do X25519 or ChaCha20-Poly1305 in WebCrypto, and
-  hand-written JavaScript crypto is not an acceptable substitute, so version 2
-  uses primitives that Python and every browser implement natively. This is
-  what lets the terminal and the website read the same conversation.
+* Version 2 — P-256 ECDH + HKDF-SHA256 + AES-256-GCM, the format written today.
 """
 from __future__ import annotations
 

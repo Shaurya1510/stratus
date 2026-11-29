@@ -10,8 +10,8 @@
 ## `platform_api.py` is the important one
 
 It is small, and it is the only place that decides access. `core/server.py` and
-both websites in `web/` call these same functions, which is what stops the
-terminal and the browser drifting into different ideas of who is allowed to read
+every request goes through these same functions, which is what stops two
+screens drifting into different ideas of who is allowed to read
 a message.
 
 The core check is simple and strict: the set of device ids an envelope was

@@ -43,3 +43,8 @@ Thumbs.db
 
 # Servers this device has joined (addresses only, never tokens)
 joined-servers.json
+
+# Local backups and downloads
+*.zip
+stratus-backup-*/
+.pytest_cache/

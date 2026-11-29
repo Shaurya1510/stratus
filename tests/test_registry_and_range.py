@@ -230,6 +230,46 @@ class ServerRegistryTests(unittest.TestCase):
             registry.delete_server(str(stray))
         self.assertTrue((stray / "keep-me.jpg").exists())
 
+    def test_deleting_a_server_kept_on_this_computer_works(self):
+        # "This computer" servers live in the profile, not in a StratusData folder.
+        from core.system.storage import initialize_server_root
+        profile = Path(self.temp.name) / "profile"
+        with patch.object(Path, "home", return_value=profile):
+            root = initialize_server_root({"mount": str(profile), "uuid": "custom"}, "my-stratus-server", "My Stratus Server")
+            self.assertEqual(root, profile / ".local" / "share" / "stratus" / "servers" / "my-stratus-server")
+            registry.remember({"name": "My Stratus Server", "storage": str(root)})
+            outcome = registry.delete_server(str(root))
+        self.assertTrue(outcome["erased"])
+        self.assertFalse(root.exists())
+        self.assertEqual(registry.known_servers(), [])
+
+    def test_deleting_stops_apps_left_running_and_removes_their_environments(self):
+        import os, subprocess, time
+        from core.system.storage import initialize_server_root
+        profile = Path(self.temp.name) / "profile2"
+        runtimes = Path(self.temp.name) / "runtimes"
+        with patch.object(Path, "home", return_value=profile), patch.dict(os.environ, {"STRATUS_RUNTIME_ROOT": str(runtimes)}):
+            root = initialize_server_root({"mount": str(profile), "uuid": "custom"}, "busy", "Busy")
+            (root / "deployments" / "abc123").mkdir(parents=True)
+            venv = runtimes / "abc123" / "venv"; venv.mkdir(parents=True)
+            (runtimes / "other").mkdir()           # another server's app: left alone
+            # An app left behind by a server that was killed: started from its runtime folder.
+            leftover = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(venv / "app.py")])
+            try:
+                registry.remember({"name": "Busy", "storage": str(root)})
+                with patch.object(registry, "running_server", return_value=None):
+                    outcome = registry.delete_server(str(root))
+                for _ in range(50):
+                    if leftover.poll() is not None: break
+                    time.sleep(0.1)
+                self.assertIsNotNone(leftover.poll(), "the leftover app is still running")
+            finally:
+                if leftover.poll() is None: leftover.kill()
+        self.assertTrue(outcome["erased"])
+        self.assertFalse(root.exists())
+        self.assertFalse((runtimes / "abc123").exists())
+        self.assertTrue((runtimes / "other").exists())
+
     def test_deleting_refuses_while_the_server_is_running(self):
         storage = self.make_server("Busy Server")
         registry.set_active({"name": "Busy Server", "storage": storage, "pid": 1})
