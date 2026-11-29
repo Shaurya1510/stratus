@@ -253,7 +253,10 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
         """Choosing an open server joins it at once: no form, no password box."""
         found = [{"name": "Classroom", "host": "192.168.1.7", "control_port": 5050}]
         joined = []
+        # discover_here is stubbed too: a real server running on the machine
+        # under test would otherwise be listed first.
         with patch("core.system.discovery.discover", return_value=found), \
+             patch("core.system.discovery.discover_here", return_value=[]), \
              patch.object(JoinScreen, "connect", lambda screen, host, port, token, listed=None:
                           joined.append((host, port, token))):
             app = ClientTUI()

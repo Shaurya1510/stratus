@@ -305,14 +305,23 @@ class ControlHandler(socketserver.BaseRequestHandler):
         if action == "logs":
             item = self.owned(request["id"], owner, is_admin)
             log = Path(item["source_path"]).parent / "runtime.log"
-            lines = int(request.get("lines", 200))
+            # Clamped: a negative count used to return everything but the
+            # first lines (a slice from the front), a huge one the whole file.
+            try: lines = max(1, min(int(request.get("lines", 200)), 5000))
+            except (TypeError, ValueError): lines = 200
             return {"logs": "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]) if log.exists() else ""}
         if action == "devices":
             host_device = getattr(self.server, "admin_device", "") or ""
             rows = database.list_devices()
             for row in rows: row["is_host"] = bool(host_device) and row["id"] == host_device
             return rows
-        if action == "apps": return database.list_all()
+        if action == "apps":
+            rows = database.list_all()
+            if is_admin: return rows
+            # Members see what runs and where to open it, not where it lives on
+            # the host's disk or the exact command and process it runs as.
+            private = ("source_path", "data_path", "start_command", "pid")
+            return [{key: value for key, value in row.items() if key not in private} for row in rows]
         if action == "recipients": return database.encryption_recipients(request.get("device_ids"))
         if action == "chat_send":
             message_id = platform_api.send_message(database, request["conversation_id"], owner, request.get("payload") or {})
@@ -349,7 +358,9 @@ class ControlHandler(socketserver.BaseRequestHandler):
             database.delete_encrypted_file(request["id"], owner); return {"status": "DELETED"}
         if action == "group_create":
             group_id = "group-" + uuid.uuid4().hex[:16]
-            return database.create_group(group_id, request.get("name", "Group"), owner, request.get("members") or [])
+            # A blank or missing name (None) used to crash or make a nameless group.
+            name = str(request.get("name") or "").strip() or "Group"
+            return database.create_group(group_id, name, owner, request.get("members") or [])
         if action == "groups": return database.groups_for(owner)
         if action == "friends": return database.friends(owner)
         if action == "friend_request": return {"status": database.friend_request(owner, str(request.get("device_id", "")))}

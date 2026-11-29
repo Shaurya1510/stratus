@@ -592,6 +592,31 @@ def candidate_addresses(deep: bool = True, extra: list[str] | None = None) -> li
     return addresses
 
 
+def own_addresses() -> list[str]:
+    """This laptop's own IPv4 addresses (not loopback), to probe for its own servers."""
+    from core.system.network import local_interfaces
+    try: interfaces = local_interfaces()
+    except Exception: return []
+    found: list[str] = []
+    for item in interfaces:
+        address = str(item.get("address") or "")
+        if _is_ipv4(address) and not address.startswith("127.") and address not in found: found.append(address)
+    return found
+
+
+def discover_here(discovery_port: int = 5051, timeout: float = 0.8) -> list[dict]:
+    """Servers running on this laptop, asked one unicast packet per own address.
+
+    Unicast to one's own address always arrives (it goes over loopback), which
+    broadcast to one's own network does not on every machine.
+    """
+    addresses = own_addresses()
+    if not addresses: return []
+    found = sweep(addresses, discovery_port, timeout)
+    for item in found.values(): item["found_by"] = "this laptop"
+    return list(found.values())
+
+
 def neighbours() -> list[str]:
     """Machines this one has already exchanged packets with.
 
@@ -689,7 +714,12 @@ def discover_everywhere(discovery_port: int = 5051, timeout: float = 4.0,
         results[(item["host"], int(item["control_port"]))] = item
 
     known = neighbours()
-    addresses = candidate_addresses(deep=deep, extra=(extra or []) + known)
+    # This laptop's own addresses are asked directly, first. A server running
+    # here is otherwise found only if the kernel loops its own broadcast and
+    # multicast back, and on some machines (a VMware guest on a bridged
+    # adapter, for one) it does not: the host's own server was then missing
+    # from its own Join screen while every other laptop listed it.
+    addresses = own_addresses() + candidate_addresses(deep=deep, extra=(extra or []) + known)
     remaining = max(timeout - min(timeout / 3, 1.2), 1.0)
     sweep(addresses, discovery_port, remaining, results)
     return list(results.values())

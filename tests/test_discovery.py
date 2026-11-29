@@ -224,6 +224,7 @@ class DirectSearchTests(unittest.TestCase):
         both = {"name": "Friend's Server", "host": "127.0.0.1", "control_port": 5050}
         with patch.object(discovery, "discover", return_value=[dict(both)]),\
              patch.object(discovery, "candidate_addresses", return_value=["127.0.0.1"]),\
+             patch.object(discovery, "own_addresses", return_value=[]),\
              patch.object(discovery, "neighbours", return_value=[]):
             found = discovery.discover_everywhere(self.port, timeout=3.0)
         self.assertEqual(len(found), 1, found)

@@ -290,12 +290,13 @@ def running_server() -> dict | None:
     against the running processes rather than trusted, because a crash or a
     reboot leaves the file behind, so /proc is asked.
     """
-    from core.system.linux import process_exists
+    from core.system.linux import is_stratus_server
     entry = active_server()
     if not entry: return None
     pid = entry.get("pid")
     if not pid: return None
-    return entry if process_exists(pid) else None
+    # The id must still be a Stratus server: after a reboot it may be reused.
+    return entry if is_stratus_server(pid) else None
 
 
 # ------------------------------------------------------------ joined servers

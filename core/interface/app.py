@@ -2769,7 +2769,7 @@ class JoinScreen(Screen):
         full search behind them. The wider sweep then adds anything broadcast
         could not reach, which on a phone hotspot is usually everything.
         """
-        from core.system.discovery import discover_everywhere, discover
+        from core.system.discovery import discover_everywhere, discover, discover_here
         from core.system.network import local_interfaces
         try: interfaces = local_interfaces()
         except Exception: interfaces = []
@@ -2779,6 +2779,10 @@ class JoinScreen(Screen):
             quick = discover(self.discovery_port, timeout=1.0)
         except Exception:
             quick = []
+        # A server on this laptop is asked directly: its own broadcast does not
+        # come back to it on every machine, which left it off this list.
+        try: quick += discover_here(self.discovery_port)
+        except Exception: pass
         for item in quick: self.found.note(item)
         if quick:
             self.call_ui(self.show_found, True)
@@ -2851,6 +2855,12 @@ class JoinScreen(Screen):
         address = f"{item['host']}" + (f":{item['control_port']}" if int(item["control_port"]) != 5050 else "")
         machine = str(item.get("host_name") or "")
         if item["host"] in (mine or set()): machine = "this laptop"
+        elif not machine and not item.get("server_id"):
+            # Servers started by a Stratus older than this one send neither a
+            # machine name nor an id. Said plainly, so a server left running in
+            # the background on another laptop (or its Windows side) is not
+            # mistaken for something this app made up.
+            machine = "older Stratus version, machine name not sent"
         seen = f"seen on {item['seen_on']}" if item.get("seen_on") else ""
         where = " · ".join(part for part in (str(item.get("network_title") or ""), address, machine, seen) if part)
         return (f"[bold]{escape(str(item.get('name', 'Stratus Server')))}[/]  [dim]{escape(where)}[/]"

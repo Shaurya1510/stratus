@@ -27,6 +27,9 @@ def call(host: str, port: int, token: str, action: str, **extra):
 def choose_server():
     print("\nSearching for Stratus servers on this LAN…")
     servers = discover()
+    from core.system.discovery import discover_here
+    seen = {(item["host"], int(item["control_port"])) for item in servers}
+    servers += [item for item in discover_here() if (item["host"], int(item["control_port"])) not in seen]
     options = [f"{server['name']} — {server['host']}:{server['control_port']}" for server in servers] + ["Enter an IP manually"]
     choice = choose_menu("Nearby Stratus Servers", options)
     if choice is None: raise SystemExit(0)

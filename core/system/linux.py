@@ -29,6 +29,19 @@ def process_exists(pid) -> bool:
     return state != "Z"
 
 
+def is_stratus_server(pid) -> bool:
+    """Whether this process id is a running Stratus server, not just any process.
+
+    After a reboot (or a crash) the recorded id can belong to some unrelated
+    program. Trusting the id alone then showed a server as running that was
+    not, refused to start a new one, and Stop sent SIGTERM to a stranger.
+    """
+    if not process_exists(pid): return False
+    try: arguments = Path(f"/proc/{int(pid)}/cmdline").read_bytes().split(b"\0")
+    except (OSError, ValueError): return False
+    return b"core.server" in arguments
+
+
 def detached_popen_options() -> dict:
     """Popen arguments for a child in its own session: a Ctrl+C here does not reach it,
     and its whole process group can be stopped together."""
