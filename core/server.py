@@ -63,6 +63,7 @@ class ControlHandler(socketserver.BaseRequestHandler):
         # whatever the stored policy says.
         visible = getattr(self.server, "visible_networks", None)
         if visible and not address_allowed(self.client_address[0], visible): return False
+        if not self.arrived_on_chosen_interface(): return False
         try:
             configured = self.server.manager.database.get_policy().get("allowed_networks") or []
             if not configured: return True
@@ -71,6 +72,29 @@ class ControlHandler(socketserver.BaseRequestHandler):
             # A broken restriction must not brick the server; fail open and let
             # the token remain the barrier.
             return True
+
+    def arrived_on_chosen_interface(self) -> bool:
+        """A server the host put on one interface takes connections from that interface alone.
+
+        Two checks, because two interfaces can share one network (the Wi-Fi
+        and a LAN cable to the same router): the connection must be addressed
+        to that interface's own address, and the kernel must know the device it
+        came from on that interface. Someone only on the Wi-Fi can do neither.
+        Loopback stays allowed: it is the host's own tools on this laptop.
+        """
+        visibility = getattr(self.server, "visibility", None) or {}
+        if visibility.get("mode") != "network" or not visibility.get("address"): return True
+        peer = str(self.client_address[0]).removeprefix("::ffff:")
+        if peer.startswith("127.") or peer == "::1": return True
+        try: local = str(self.request.getsockname()[0]).removeprefix("::ffff:")
+        except (OSError, AttributeError, IndexError): local = ""
+        if local and local != visibility["address"]: return False
+        interface = visibility.get("interface")
+        if interface:
+            from core.system.network import neighbour_devices
+            seen_on = neighbour_devices(peer)
+            if seen_on and interface not in seen_on: return False
+        return True
 
     def handle(self) -> None:
         if not self.permitted:
@@ -89,7 +113,14 @@ class ControlHandler(socketserver.BaseRequestHandler):
         while True:
             try: request = receive_message(self.request)
             except (ConnectionError, OSError, ValueError): return
-            try: reply = {"ok": True, "data": self.dispatch(request)}
+            try:
+                reply = {"ok": True, "data": self.dispatch(request)}
+                # Anything that changed what someone else sees (a file, a
+                # project request, a friend request, a group...) wakes every
+                # waiting member at once, not only chat messages. Without this
+                # the other members saw a new upload or the host a new project
+                # request only after leaving and joining again.
+                if request.get("action") not in self.READ_ONLY: self.server.chat_changed()
             except PermissionError as exc:
                 self.reply({"ok": False, "error": str(exc)}); return
             except Exception as exc:
@@ -120,6 +151,7 @@ class ControlHandler(socketserver.BaseRequestHandler):
             needs_approval = bool(getattr(self.server, "approve_joins", False)) and not self.is_host(supplied)
             self.device = self.server.manager.database.register_device(supplied, needs_approval=needs_approval)
             self.device_touched = now
+            if self.device.pop("new", False): self.server.chat_changed()
         if self.device["blocked"]: raise PermissionError("this device has been blocked by the host")
         if not self.device.get("approved", 1):
             if not self.is_host(self.device): raise PermissionError(WAITING_FOR_HOST)
@@ -406,7 +438,14 @@ class ControlHandler(socketserver.BaseRequestHandler):
         enough, because every hosted application also runs on this machine and
         would otherwise be an administrator the moment it learned the token.
         """
-        if self.client_address[0] not in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}: return False
+        address = self.client_address[0]
+        if address.startswith("::ffff:"): address = address[7:]
+        # The laptop's own network addresses are this machine as much as
+        # loopback is: a host who joined their own server from the Join screen
+        # (by its Wi-Fi address) is still the host, and still sees the project
+        # requests waiting for them. Nothing outside can send from these.
+        own = set(getattr(self.server, "own_addresses", ()) or ())
+        if address not in {"127.0.0.1", "::1"} and address not in own: return False
         expected = getattr(self.server, "admin_device", "") or ""
         # An older server started without an admin device keeps the previous
         # behaviour rather than locking its owner out of their own host.
@@ -425,6 +464,8 @@ class ThreadedServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
     server_name = "Stratus Server"
+    server_id = ""
+    own_addresses: frozenset = frozenset()
     lan_address = "127.0.0.1"
     admin_device = ""
     visible_networks: list = []
@@ -474,6 +515,7 @@ class ThreadedServer(socketserver.ThreadingTCPServer):
             now = time.monotonic()
             database.request_stage(request_id, name, now - clock["at"])
             clock["at"] = now
+            self.chat_changed()
 
         def build() -> None:
             fetched = self.prefetches.pop(request_id, None)
@@ -602,17 +644,34 @@ class ThreadedServer(socketserver.ThreadingTCPServer):
             for thread in self.discovery_threads: thread.join(timeout=4)
         self.discovery_stop = threading.Event()
         self.discovery_threads = []
+        self.refresh_own_addresses()
         visibility = self.visibility
         if not visibility.get("listed", True): return
         visible = [visibility["network"]] if visibility["mode"] == "network" else None
-        details = {"visibility": visibility["mode"], "network_title": visibility.get("title", ""),
+        # The id lets a Join screen show a server once however many ways it
+        # was heard (two interfaces, a probe and an announcement), and the
+        # machine's name says which laptop a listed server is really on.
+        details = {"server_id": self.server_id or "", "host_name": socket.gethostname()[:64],
+                   "bound_address": self.lan_address, "interface": visibility.get("interface", ""),
+                   "visibility": visibility["mode"], "network_title": visibility.get("title", ""),
                    "approval": "host accepts each device" if self.approve_joins else "",
                    "locked": "yes" if self.token else ""}
         port = self.server_address[1]
         for target, arguments in ((serve_discovery, (self.server_name, port, self.discovery_port, self.discovery_stop)),
                                   (announce_forever, (self.server_name, port, self.discovery_stop))):
-            thread = threading.Thread(target=target, args=arguments, kwargs={"visible": visible, "extra": details}, daemon=True)
+            # Answered and announced on the chosen interface alone.
+            thread = threading.Thread(target=target, args=arguments, daemon=True,
+                                      kwargs={"visible": visible, "extra": details,
+                                              "interface": visibility.get("interface") or None,
+                                              "address": visibility.get("address") or None})
             thread.start(); self.discovery_threads.append(thread)
+
+    def refresh_own_addresses(self) -> None:
+        try:
+            from core.system.network import local_interfaces
+            self.own_addresses = frozenset(item["address"] for item in local_interfaces() if item.get("address"))
+        except Exception:
+            pass
 
     # How long the server's network may be gone before the server stops.
     NETWORK_GRACE = 8.0
@@ -770,6 +829,17 @@ RISKY_PATTERNS = (
 )
 
 
+def server_identifier(storage: Path) -> str:
+    """A stable id for this server: its storage's id, so a restart keeps it."""
+    try:
+        import json as _json
+        stored = _json.loads((storage / "config" / "storage.json").read_text(encoding="utf-8"))
+        if stored.get("storage_uuid"): return str(stored["storage_uuid"])[:64]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return hashlib.sha256(str(storage).encode()).hexdigest()[:32]
+
+
 def review_notes(archive: Path) -> list[str]:
     """Point out what a host should look at before approving an upload.
 
@@ -873,6 +943,8 @@ def main() -> None:
     parser.add_argument("--network", default="", help="with --visibility network: the network, e.g. 192.168.1.0/24")
     parser.add_argument("--network-address", default="", help="this machine's address on that network")
     parser.add_argument("--network-title", default="", help="a readable name for it, e.g. 'Wi-Fi · Campus'")
+    parser.add_argument("--network-interface", default="",
+                        help="with --visibility network: the interface (e.g. enp3s0); nothing on any other is answered")
     parser.add_argument("--private", action="store_true",
                         help="do not appear on anyone's Join screen; members join with the join code")
     parser.add_argument("--approve-joins", action="store_true",
@@ -895,12 +967,14 @@ def main() -> None:
     from core.system.network import normalise_visibility, parse_networks
     visibility = normalise_visibility({"mode": args.visibility, "network": args.network,
                                        "address": args.network_address, "title": args.network_title,
+                                       "interface": args.network_interface,
                                        "listed": not args.private, "approve_joins": args.approve_joins})
     db = Database(storage / "platform" / "stratus.db")
     with ThreadedServer((args.bind, args.port), ControlHandler) as server:
         server.token, server.upload_dir, server.max_upload = token, storage / "uploads", args.max_upload_mb * 1024 * 1024
         server.admin_device = args.admin_device
         server.server_name = args.server_name
+        server.server_id = server_identifier(storage)
         server.storage_root = storage
         server.token_file = Path(args.token_file).expanduser() if args.token_file else None
         server.discovery_port = args.discovery_port

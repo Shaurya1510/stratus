@@ -250,8 +250,12 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await settle(pilot, lambda: members.row_count > 0))
 
     async def test_join_screen_lists_discovered_servers(self):
+        """Choosing an open server joins it at once: no form, no password box."""
         found = [{"name": "Classroom", "host": "192.168.1.7", "control_port": 5050}]
-        with patch("core.system.discovery.discover", return_value=found):
+        joined = []
+        with patch("core.system.discovery.discover", return_value=found), \
+             patch.object(JoinScreen, "connect", lambda screen, host, port, token, listed=None:
+                          joined.append((host, port, token))):
             app = ClientTUI()
             async with app.run_test(size=(140, 45)) as pilot:
                 await pilot.pause()
@@ -263,7 +267,10 @@ class TuiTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 await pilot.press("enter")
                 await pilot.pause()
-                self.assertEqual(screen.query_one("#join-host").value, "192.168.1.7")
+                self.assertEqual(joined, [("192.168.1.7", 5050, "")])
+                self.assertIsInstance(app.screen, JoinScreen, "a form or prompt opened for an open server")
+                # The manual form is left alone: it is for private servers.
+                self.assertEqual(screen.query_one("#join-host").value, "")
 
     async def test_a_server_found_quickly_is_never_taken_off_the_screen(self):
         """The search runs in two phases and the second must only ever add.

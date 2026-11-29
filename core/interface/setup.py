@@ -104,6 +104,7 @@ def visibility_arguments(visibility: dict | None) -> list[str]:
     if setting["mode"] == "network":
         flags += ["--network", setting["network"], "--network-address", setting["address"],
                   "--network-title", setting["title"]]
+        if setting["interface"]: flags += ["--network-interface", setting["interface"]]
     if not setting["listed"]: flags.append("--private")
     if setting["approve_joins"]: flags.append("--approve-joins")
     return flags

@@ -226,6 +226,9 @@ class Database:
         for name in ("private-drive", "received-files", "chat-exports", "deployments"):
             (user_root / name).mkdir(parents=True, exist_ok=True)
         (user_root / "profile.json").write_text(json.dumps(registered, indent=2), encoding="utf-8")
+        # Tells the server a new person arrived, so members and the host's
+        # join requests update at once. Not stored, not sent to clients.
+        registered["new"] = existing is None
         return registered
 
     def join_requests(self) -> list[dict]:

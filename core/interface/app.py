@@ -301,6 +301,37 @@ def local_path(raw: str) -> Path:
     return Path(text).expanduser()
 
 
+def arrival_interface(host: str, interfaces: list[dict]) -> str:
+    """The interface of this laptop whose network a server's address is on ("" if none)."""
+    import ipaddress
+    try: address = ipaddress.ip_address(host)
+    except ValueError: return ""
+    for item in interfaces or []:
+        try:
+            if address in ipaddress.ip_network(item.get("network") or "", strict=False): return item.get("interface", "")
+        except ValueError: continue
+    return ""
+
+
+def live_waiter(session):
+    """A second connection to the same server, used only to wait for changes.
+
+    Waiting blocks a connection for seconds at a time, so it never shares the
+    one the screen sends its requests on. None when there is no session to copy.
+    """
+    host, port = getattr(session, "host", None), getattr(session, "port", None)
+    if not host or not port: return None
+    from core.platform.session import Session
+    return Session(host, port, getattr(session, "token", ""), identity=getattr(session, "identity", None), timeout=20)
+
+
+def stale_recipients(error: Exception) -> bool:
+    """The host refused something sealed for an out-of-date member list."""
+    text = str(error)
+    return ("recipients do not match" in text or "recipients differ" in text
+            or "have not published a current encryption key" in text)
+
+
 def cached_call(client, action: str, **extra):
     """Use the session's short-lived cache when the client offers one."""
     getter = getattr(client, "cached", None)
@@ -461,10 +492,18 @@ class NetworkListMixin:
         if not self.choices:
             listing.add_option(Option("[#ffcf7a]This laptop is not on any network yet. Pick a Wi-Fi network below, "
                                       "or plug in a cable.[/]", disabled=True))
+        from core.system.network import matching_choice
         current = self.select_network_default()
+        setting = getattr(self, "current", None) or {}
+        # Two interfaces on one network are separate choices: the saved
+        # interface (or address) says which one is meant.
+        current_index = matching_choice(self.choices, setting) if current and setting.get("network") == current else None
+        if current_index is None and current:
+            current_index = next((i for i, item in enumerate(self.choices) if item["network"] == current), None)
         for index, item in enumerate(self.choices):
-            here = "  [dim](current)[/]" if current and item["network"] == current and self.network_list_id == "#move-list" else ""
-            listing.add_option(Option(f"[bold]{escape(item['title'])}[/]  [dim]connected[/]{here}",
+            here = "  [dim](current)[/]" if index == current_index and self.network_list_id == "#move-list" else ""
+            where = f"{item.get('interface', '')} · {item.get('address', '')}".strip(" ·")
+            listing.add_option(Option(f"[bold]{escape(item['title'])}[/]  [dim]{escape(where)} · connected[/]{here}",
                                       id=f"net-{index}"))
         if self.scanning:
             listing.add_option(Option("[dim]Looking for nearby Wi-Fi…[/]", disabled=True))
@@ -476,7 +515,9 @@ class NetworkListMixin:
                                       id=f"wifi-{index}"))
         wanted = keep
         if not wanted:
-            index = next((i for i, item in enumerate(self.choices) if item["network"] == self.select_network), None)
+            index = current_index if self.select_network == current else None
+            if index is None:
+                index = next((i for i, item in enumerate(self.choices) if item["network"] == self.select_network), None)
             wanted = f"net-{index}" if index is not None else ("net-0" if self.choices else None)
         for position in range(listing.option_count):
             if listing.get_option_at_index(position).id == wanted:
@@ -599,9 +640,8 @@ class NetworkChooser(NetworkListMixin, Vertical):
         self.pick_network(event.option.id or "")
 
     def initial_index(self) -> int:
-        for index, item in enumerate(self.choices):
-            if item["network"] == self.current.get("network"): return index
-        return 0
+        from core.system.network import matching_choice
+        return matching_choice(self.choices, self.current) or 0
 
     def access(self) -> str:
         return str(self.query_one("#admission", Select).value)
@@ -665,7 +705,7 @@ class NetworkChooser(NetworkListMixin, Vertical):
         if key and key.startswith("net-"):
             item = self.choices[int(key[4:])]
             return {"mode": "network", "network": item["network"], "address": item["address"],
-                    "title": item["title"], **common}
+                    "interface": item.get("interface", ""), "title": item["title"], **common}
         return {"mode": "all", **common}
 
 
@@ -1116,6 +1156,11 @@ class ChatPane(Horizontal):
         self.sending = False
         self.last_sender: str | None = None   # to group a run of messages
         self.last_day: str | None = None      # to place date separators
+        # Ids of the messages already on screen. The live wake-up, the regular
+        # check and the sender's own refresh can all fetch the same new
+        # message at once; each is written exactly once.
+        self.shown: set[int] = set()
+        self.empty_note = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="chat-sidebar"):
@@ -1162,11 +1207,8 @@ class ChatPane(Horizontal):
         regular check stays slow and cheap. A host too old to support waiting
         simply leaves the regular check doing the work.
         """
-        from core.platform.session import Session
-        host, port = getattr(self.client, "host", None), getattr(self.client, "port", None)
-        if not host or not port: return
-        waiter = Session(host, port, getattr(self.client, "token", ""),
-                         identity=getattr(self.client, "identity", None), timeout=20)
+        waiter = live_waiter(self.client)
+        if waiter is None: return
         version = -1
         try:
             while not self.leaving.is_set():
@@ -1175,11 +1217,29 @@ class ChatPane(Horizontal):
                     if self.leaving.wait(3): return
                     continue
                 if version != -1 and latest != version:
-                    self.call_ui(self.poll)
-                    self.call_ui(self.load_sidebar)
+                    self.call_ui(self.live_changed)
                 version = latest
         finally:
             waiter.close()
+
+    def live_changed(self) -> None:
+        """Something changed on the server: show it everywhere, now.
+
+        The host wakes this one waiting connection for every change, whether
+        a message, an upload, a project request, a friend request or a new
+        group, so every section refreshes at once instead of only when the
+        member left and joined again.
+        """
+        if hasattr(self.client, "invalidate"):
+            self.client.invalidate("recipients"); self.client.invalidate("groups")
+        self.recipients = []          # the next message is sealed for who is there now
+        self.poll()
+        self.load_sidebar()
+        try: panes = list(self.screen.query("DrivePane, AppsPane, FriendsPane, MembersPane"))
+        except Exception: panes = []
+        for pane in panes:
+            refresh = getattr(pane, "live_refresh", None)
+            if callable(refresh): refresh()
 
     @work(thread=True, exclusive=True, group="chat-sidebar")
     def load_sidebar(self) -> None:
@@ -1226,7 +1286,16 @@ class ChatPane(Horizontal):
         if conversation != self.conversation: return
         log = self.query_one("#messages", RichLog)
         identity = getattr(self.client, "identity", {}) or {}
-        for row in rows:
+        fresh = []
+        for row in sorted(rows, key=lambda item: int(item.get("id", 0))):
+            try: message_id = int(row["id"])
+            except (KeyError, TypeError, ValueError): continue
+            if message_id in self.shown: continue
+            self.shown.add(message_id); fresh.append(row)
+        if fresh and self.empty_note:
+            # "No messages yet" goes once there is a message.
+            log.clear(); self.empty_note = False; self.last_day = self.last_sender = None
+        for row in fresh:
             self.last = max(self.last, row["id"])
             self.seen[conversation] = self.last
             try: body = decrypt(row["payload"], identity, conversation.encode()).decode()
@@ -1265,6 +1334,7 @@ class ChatPane(Horizontal):
         try: self.query_one("#group-tools").display = conversation.startswith("group-")
         except Exception: pass
         self.last_sender = self.last_day = None
+        self.shown = set(); self.empty_note = False
         self.query_one("#conversation-title", Static).update(f"{title} · end-to-end encrypted")
         self.query_one("#messages", RichLog).clear()
         self.query_one("#messages", RichLog).write("[dim]Loading conversation…[/]")
@@ -1289,9 +1359,18 @@ class ChatPane(Horizontal):
         self.query_one("#conversation-title", Static).update(
             f"{self.title_text} · [dim]readable by {escape(readers)}[/]")
         self.query_one("#messages", RichLog).clear()
+        # The whole history is drawn again from the start.
+        self.shown = set(); self.last_sender = self.last_day = None
+        self.empty_note = not rows
         if not rows: self.query_one("#messages", RichLog).write("[dim]No messages yet. Say something.[/]")
         self.render_messages(conversation, rows)
         self.load_sidebar()
+
+    def fresh_members(self, conversation: str) -> list[dict]:
+        if hasattr(self.client, "invalidate"): self.client.invalidate("recipients")
+        recipients = self.members_for(conversation)
+        if conversation == self.conversation: self.recipients = recipients
+        return recipients
 
     def members_for(self, conversation: str) -> list[dict]:
         """Everyone whose key a message in this conversation must be wrapped for."""
@@ -1384,8 +1463,18 @@ class ChatPane(Horizontal):
             recipients = self.recipients or self.members_for(conversation)
             if body.startswith("/file "):
                 body = self.attach(conversation, recipients, local_path(body[6:]))
-            payload = encrypt(body.encode(), recipients, conversation.encode())
-            self.client.call("chat_send", conversation_id=conversation, payload=payload)
+            try:
+                payload = encrypt(body.encode(), recipients, conversation.encode())
+                self.client.call("chat_send", conversation_id=conversation, payload=payload)
+            except (RuntimeError, ValueError) as exc:
+                if not stale_recipients(exc): raise
+                # Someone joined, left or changed key since this chat was
+                # opened, so the message was sealed for an old member list and
+                # the host refused it ("encryption recipients do not match").
+                # Fetch the members again and seal it once more.
+                recipients = self.fresh_members(conversation)
+                payload = encrypt(body.encode(), recipients, conversation.encode())
+                self.client.call("chat_send", conversation_id=conversation, payload=payload)
         except Exception as exc:
             self.call_ui(self.restore_draft, body, str(exc))
         finally:
@@ -1654,6 +1743,8 @@ class DrivePane(Horizontal):
 
     def action_refresh_files(self) -> None: self.fetch_files()
 
+    def live_refresh(self) -> None: self.fetch_files()
+
     @work(thread=True, exclusive=True, group="drive-list")
     def fetch_files(self) -> None:
         try:
@@ -1788,31 +1879,40 @@ class DrivePane(Horizontal):
     @work(thread=True, group="drive-upload")
     def send_file(self, source: Path, scope: str, target) -> None:
         try:
-            identity = getattr(self.client, "identity", {}) or {}
-            everyone = as_list(cached_call(self.client, "recipients"))
-            if scope == "private": recipients = [item for item in everyone if item["id"] == identity.get("id")]
-            elif scope == "public": recipients = everyone
-            elif scope == "direct": recipients = [item for item in everyone if item["id"] in {identity.get("id"), target["id"]}]
-            elif scope == "shared":
-                chosen = {identity.get("id")} | {item["id"] for item in target["friends"]}
-                for group in target["groups"]:
-                    chosen |= {item["id"] for item in as_list(self.client.call("group_recipients", group_id=group["id"]))}
-                if not target["friends"] and len(target["groups"]) == 1:
-                    scope = "group:" + target["groups"][0]["id"]     # one group: it shows under that group
-                recipients = [item for item in everyone if item["id"] in chosen]
-            else: recipients = as_list(self.client.call("group_recipients", group_id=scope.split(":", 1)[1]))
-            pin_peer_keys(recipients)
-            self.notify_thread(f"Encrypting {source.name} for {len(recipients)} device(s)…", "information")
-            file_id = uuid.uuid4().hex
-            call_with_progress(
-                self.app, self.client, self.query_one("#transfer", TransferMeter), source.name, True,
-                "drive_upload", id=file_id, scope=scope,
-                encrypted_name=encrypt(source.name.encode(), recipients, file_id.encode()),
-                payload=encrypt(source.read_bytes(), recipients, file_id.encode()))
-            self.notify_thread(f"{source.name} uploaded and encrypted", "information")
-            self.call_ui(self.clear_path)
-            self.call_ui(self.fetch_files)
+            try: self.upload_once(source, scope, target)
+            except (RuntimeError, ValueError) as exc:
+                if not stale_recipients(exc): raise
+                # The member list changed since it was last fetched: seal it
+                # again for the people who are really there now.
+                if hasattr(self.client, "invalidate"): self.client.invalidate("recipients")
+                self.upload_once(source, scope, target)
         except Exception as exc: self.notify_thread(str(exc))
+
+    def upload_once(self, source: Path, scope: str, target) -> None:
+        identity = getattr(self.client, "identity", {}) or {}
+        everyone = as_list(cached_call(self.client, "recipients"))
+        if scope == "private": recipients = [item for item in everyone if item["id"] == identity.get("id")]
+        elif scope == "public": recipients = everyone
+        elif scope == "direct": recipients = [item for item in everyone if item["id"] in {identity.get("id"), target["id"]}]
+        elif scope == "shared":
+            chosen = {identity.get("id")} | {item["id"] for item in target["friends"]}
+            for group in target["groups"]:
+                chosen |= {item["id"] for item in as_list(self.client.call("group_recipients", group_id=group["id"]))}
+            if not target["friends"] and len(target["groups"]) == 1:
+                scope = "group:" + target["groups"][0]["id"]     # one group: it shows under that group
+            recipients = [item for item in everyone if item["id"] in chosen]
+        else: recipients = as_list(self.client.call("group_recipients", group_id=scope.split(":", 1)[1]))
+        pin_peer_keys(recipients)
+        self.notify_thread(f"Encrypting {source.name} for {len(recipients)} device(s)…", "information")
+        file_id = uuid.uuid4().hex
+        call_with_progress(
+            self.app, self.client, self.query_one("#transfer", TransferMeter), source.name, True,
+            "drive_upload", id=file_id, scope=scope,
+            encrypted_name=encrypt(source.name.encode(), recipients, file_id.encode()),
+            payload=encrypt(source.read_bytes(), recipients, file_id.encode()))
+        self.notify_thread(f"{source.name} uploaded and encrypted", "information")
+        self.call_ui(self.clear_path)
+        self.call_ui(self.fetch_files)
 
     def clear_path(self) -> None: self.query_one("#file-path", Input).value = ""
 
@@ -1901,6 +2001,8 @@ class AppsPane(Vertical):
     .row-buttons Button { width: 1fr; margin: 0 1 0 0; }
     #apps { height: 1fr; }
     #my-requests { height: 8; }
+    #host-approvals { height: 13; display: none; }
+    #host-approvals DataTable { height: 1fr; }
     """
 
     def __init__(self, client, **kwargs):
@@ -1918,6 +2020,16 @@ class AppsPane(Vertical):
         yield TransferMeter(id="apps-transfer")
         yield hint("My projects", "Each stage with its time. Select one and press Enter for its link, or for what went wrong.")
         yield DataTable(id="my-requests", cursor_type="row", zebra_stripes=True)
+        # Only the host sees this: projects members sent, waiting for a yes or no.
+        with Vertical(id="host-approvals"):
+            yield hint("Waiting for your approval", "Projects members sent to run on this laptop. Review shows what "
+                       "is inside and how it will run.")
+            yield ApprovalsPanel(lambda action, **extra: self.client.call(action, **extra), fetch_now=False)
+
+    def is_host(self) -> bool:
+        return bool(as_dict(getattr(self.client, "whoami", {})).get("is_admin"))
+
+    def live_refresh(self) -> None: self.fetch()
 
     def on_mount(self) -> None:
         self.query_one("#apps", DataTable).add_columns("Application", "Owner", "Status", "Address", "Runtime", "Problem")
@@ -1937,6 +2049,14 @@ class AppsPane(Vertical):
         try: requests = as_list(self.client.call("my_requests"))
         except Exception: requests = []
         self.call_ui(self.render_rows, [item for item in rows if item.get("owner") != "system"], names, requests)
+        if self.is_host():
+            try: waiting = as_list(self.client.call("deployment_requests"))
+            except Exception: waiting = None
+            if waiting is not None: self.call_ui(self.render_approvals, waiting)
+
+    def render_approvals(self, rows: list[dict]) -> None:
+        self.query_one("#host-approvals").display = True
+        self.query_one(ApprovalsPanel).render_rows(rows)
 
     def render_rows(self, rows: list[dict], names: dict, requests: list[dict]) -> None:
         self.rows, self.names = rows, names
@@ -2114,6 +2234,8 @@ class MembersPane(Vertical):
 
     def action_reload(self) -> None: self.fetch()
 
+    def live_refresh(self) -> None: self.fetch()
+
     @work(thread=True, exclusive=True, group="members")
     def fetch(self) -> None:
         try: rows = as_list(self.client.call("devices"))
@@ -2217,6 +2339,8 @@ class FriendsPane(Vertical):
         self.action_reload(); self.set_interval(8.0, self.action_reload)
 
     def action_reload(self) -> None: self.fetch()
+
+    def live_refresh(self) -> None: self.fetch()
 
     @work(thread=True, exclusive=True, group="friends")
     def fetch(self) -> None:
@@ -2565,7 +2689,9 @@ class JoinScreen(Screen):
                 yield Label("NEARBY SERVERS", classes="panel-title")
                 yield tipped(OptionList(id="server-list"), "Servers appear here by themselves. R searches again.")
             with Vertical(classes="panel"):
-                yield Label("CONNECT", classes="panel-title")
+                yield Label("JOIN BY CODE OR ADDRESS", classes="panel-title")
+                yield Static("[dim]A server on the left joins with Enter or a click. Use this for a private "
+                             "server, or one that is not listed.[/]")
                 yield Label("Join code or host address")
                 yield Input(placeholder="60N0-NQA4-XT  or  192.168.1.10", id="join-host")
                 yield hint("Port", "Leave 5050 unless the host says otherwise. A join code already includes it.")
@@ -2577,12 +2703,20 @@ class JoinScreen(Screen):
         yield Static(f"[dim]This device joins as[/] {self.identity['display_name']}", classes="dim")
         yield Footer()
 
+    # How often servers already on the list are asked again, directly. It keeps
+    # a server whose announcements this network drops on the list, and lets
+    # one that stopped fall off within a few seconds.
+    RECHECK_SECONDS = 3.0
+
     def on_mount(self) -> None:
         import threading
-        self.heard: dict[tuple[str, int], dict] = {}
+        from core.system.discovery import ServerList
+        self.found = ServerList()
         self.listening = threading.Event()
         self.listen()
-        self.action_rescan(); self.query_one("#join-host", Input).focus()
+        self.action_rescan(); self.query_one("#server-list", OptionList).focus()
+        self.set_interval(1.0, self.expire)
+        self.set_interval(self.RECHECK_SECONDS, self.recheck)
 
     def on_unmount(self) -> None:
         self.listening.set()
@@ -2597,17 +2731,30 @@ class JoinScreen(Screen):
         from core.system.discovery import listen_for_announcements
 
         def heard(item: dict) -> None:
-            key = (item["host"], int(item["control_port"]))
-            if key in self.heard: return
-            self.heard[key] = item
-            self.call_ui(self.add_heard, item)
+            # A renamed server shows its new name; a stopped one says goodbye
+            # and leaves the list at once.
+            if self.found.note(item): self.call_ui(self.show_found)
 
         listen_for_announcements(heard, self.listening)
 
-    def add_heard(self, item: dict) -> None:
-        known = {(entry["host"], int(entry["control_port"])) for entry in self.servers}
-        if (item["host"], int(item["control_port"])) in known: return
-        self.render_servers(self.servers + [item], self.interfaces, False)
+    def expire(self) -> None:
+        """Take off the list any server that has stopped answering."""
+        if self.found.prune(): self.show_found()
+
+    @work(thread=True, exclusive=True, group="recheck")
+    def recheck(self) -> None:
+        """Ask the listed servers again, one packet each, so the list stays true."""
+        from core.system.discovery import sweep
+        addresses = self.found.addresses()
+        if not addresses or self.listening.is_set(): return
+        try: answers = sweep(addresses, self.discovery_port, 1.0)
+        except Exception: return
+        changed = False
+        for item in answers.values(): changed = self.found.note(item) or changed
+        if changed: self.call_ui(self.show_found)
+
+    def show_found(self, searching: bool = False) -> None:
+        self.render_servers(self.found.current(), self.interfaces, searching)
 
     def action_rescan(self) -> None:
         self.status("Searching this local network…")
@@ -2627,12 +2774,14 @@ class JoinScreen(Screen):
         try: interfaces = local_interfaces()
         except Exception: interfaces = []
 
+        self.interfaces = interfaces
         try:
             quick = discover(self.discovery_port, timeout=1.0)
         except Exception:
             quick = []
+        for item in quick: self.found.note(item)
         if quick:
-            self.call_ui(self.render_servers, quick, interfaces, True)
+            self.call_ui(self.show_found, True)
 
         try:
             wide = discover_everywhere(self.discovery_port, timeout=6.0,
@@ -2645,15 +2794,11 @@ class JoinScreen(Screen):
             # The quick results are still good; only the wider search failed.
             wide = []
 
-        # Merged, never replaced. The second phase runs its own broadcast, and
-        # UDP loses packets, so a server seen a moment ago can easily fail to
-        # answer again. Overwriting the list would take a server off the screen
-        # that the user was about to click.
-        merged: dict[tuple[str, int], dict] = {}
-        for item in list(quick) + list(wide) + list(getattr(self, "heard", {}).values()):
-            try: merged[(item["host"], int(item["control_port"]))] = item
-            except (KeyError, TypeError, ValueError): continue
-        self.call_ui(self.render_servers, list(merged.values()), interfaces, False)
+        # Merged, never replaced: UDP loses packets, so a server seen a moment
+        # ago may miss this round. One entry per server (by its id), and only
+        # servers heard in the last few seconds; anything older has stopped.
+        for item in wide: self.found.note(item)
+        self.call_ui(self.show_found, False)
 
     def remembered_hosts(self) -> list[str]:
         """Addresses that worked before.
@@ -2669,29 +2814,46 @@ class JoinScreen(Screen):
 
     def render_servers(self, servers: list[dict], interfaces: list[dict] | None = None,
                        searching: bool = False) -> None:
+        from core.system.discovery import server_key
+        listing = self.query_one("#server-list", OptionList)
+        # The highlighted server stays highlighted while the list refreshes.
+        chosen = None
+        if self.servers and listing.highlighted is not None and listing.highlighted < len(self.servers):
+            chosen = server_key(self.servers[listing.highlighted])
         self.servers = servers
-        self.interfaces = interfaces or []
-        listing = self.query_one("#server-list", OptionList); listing.clear_options()
+        if interfaces is not None: self.interfaces = interfaces
+        listing.clear_options()
         if not servers:
             if searching:
                 self.status("Searching every reachable network…")
             else:
                 self.explain_empty()
             return
-        listing.add_options([Option(self.describe_server(item), id=str(index)) for index, item in enumerate(servers)])
-        listing.highlighted = 0
+        mine = {item.get("address") for item in self.interfaces}
+        for item in servers:
+            if not item.get("seen_on"): item["seen_on"] = arrival_interface(item.get("host", ""), self.interfaces)
+        listing.add_options([Option(self.describe_server(item, mine), id=str(index)) for index, item in enumerate(servers)])
+        keys = [server_key(item) for item in servers]
+        listing.highlighted = keys.index(chosen) if chosen in keys else 0
         if searching:
             self.status(f"Found {len(servers)} so far, still searching…", "good")
         else:
-            self.status(f"Found {len(servers)} server(s). Choose one, then enter its password if it has one.", "good")
+            self.status(f"Found {len(servers)} server(s). Press Enter or click one to join.", "good")
 
     @staticmethod
-    def describe_server(item: dict) -> str:
+    def describe_server(item: dict, mine: set | None = None) -> str:
         badges = []
         if item.get("locked"): badges.append("[#ffcf7a]· password[/]")
         if item.get("approval"): badges.append("[#a99dff]· host approves[/]")
-        where = item.get("network_title") or f"{item['host']}:{item['control_port']}"
-        return (f"[bold]{escape(str(item.get('name', 'Stratus Server')))}[/]  [dim]{escape(str(where))}[/]"
+        # The address (and the machine's name, when it sends one) is always
+        # shown: two servers on one Wi-Fi otherwise look identical, and there
+        # is no way to tell which laptop is running which.
+        address = f"{item['host']}" + (f":{item['control_port']}" if int(item["control_port"]) != 5050 else "")
+        machine = str(item.get("host_name") or "")
+        if item["host"] in (mine or set()): machine = "this laptop"
+        seen = f"seen on {item['seen_on']}" if item.get("seen_on") else ""
+        where = " · ".join(part for part in (str(item.get("network_title") or ""), address, machine, seen) if part)
+        return (f"[bold]{escape(str(item.get('name', 'Stratus Server')))}[/]  [dim]{escape(where)}[/]"
                 + ("  " + " ".join(badges) if badges else ""))
 
     def explain_empty(self) -> None:
@@ -2735,10 +2897,25 @@ class JoinScreen(Screen):
 
     @on(OptionList.OptionSelected, "#server-list")
     def choose(self, event: OptionList.OptionSelected) -> None:
-        item = self.servers[int(event.option.id)]
-        self.query_one("#join-host", Input).value = item["host"]
-        self.query_one("#join-port", Input).value = str(item["control_port"])
-        self.query_one("#join-token", Input).focus()
+        """Join a listed server at once; ask only for a password, and only if it has one."""
+        try: item = self.servers[int(event.option.id)]
+        except (TypeError, ValueError, IndexError): return
+        self.join_listed(item)
+
+    def join_listed(self, item: dict) -> None:
+        if item.get("locked"): self.ask_password(item); return
+        self.status(f"Joining {item.get('name', 'the server')}…")
+        self.connect(item["host"], int(item["control_port"]), "", item)
+
+    def ask_password(self, item: dict, wrong: bool = False) -> None:
+        name = str(item.get("name", "this server"))
+        hint_text = ("That password was not accepted. Try again." if wrong
+                     else f"{escape(name)} needs a password. Ask its host for it.")
+        def chosen(password: str | None) -> None:
+            if password is None: self.status("Not joined."); return
+            self.status(f"Joining {name}…")
+            self.connect(item["host"], int(item["control_port"]), password, item)
+        self.app.push_screen(Prompt("PASSWORD", hint_text, password=True), chosen)
 
     @on(Input.Submitted, "#join-token")
     def submitted(self) -> None: self.join()
@@ -2760,7 +2937,7 @@ class JoinScreen(Screen):
         self.connect(host, port, self.query_one("#join-token", Input).value)
 
     @work(thread=True, exclusive=True, group="join")
-    def connect(self, host: str, port: int, token: str) -> None:
+    def connect(self, host: str, port: int, token: str, listed: dict | None = None) -> None:
         import time as _time
         from core.platform.session import probe
         asked = False
@@ -2775,14 +2952,17 @@ class JoinScreen(Screen):
                         self.call_ui(self.status, "Request sent. Waiting for the host to let you in…", "warn")
                         asked = True
                     _time.sleep(3); continue
+                if listed is not None and "authentication failed" in str(exc):
+                    # Listed as open but it wants a password after all (an
+                    # older server, or one given a password a moment ago).
+                    self.call_ui(self.ask_password, listed, bool(token)); return
                 message = "The host turned this device away." if "blocked" in str(exc) else f"Could not join: {exc}"
                 self.call_ui(self.status, message, "bad")
                 self.call_ui(self.focus_token); return
-        label = ""
+        label = str((listed or {}).get("name") or "")
         for name in self.servers:
-            if name["host"] == host:
-                label = name["name"]
-                session.server_name = f"{label} ({host}:{port})"
+            if not label and name["host"] == host and int(name["control_port"]) == port: label = name["name"]
+        if label: session.server_name = f"{label} ({host}:{port})"
         # Written down only after the token was accepted, so a mistyped address
         # never joins the list of places worth searching.
         try:
@@ -2940,7 +3120,9 @@ class CustomPolicy(ModalScreen[dict | None]):
 class ApprovalsPanel(Vertical):
     """Projects members sent, waiting for the host to let them run."""
 
-    def __init__(self, call_fn): super().__init__(); self.call = call_fn; self.rows: list[dict] = []
+    def __init__(self, call_fn, fetch_now: bool = True):
+        super().__init__(); self.call = call_fn; self.rows: list[dict] = []; self.fetch_now = fetch_now
+        self.known: set[int] | None = None       # request ids already shown, to announce new ones
 
     def compose(self) -> ComposeResult:
         yield tipped(DataTable(id="approvals", cursor_type="row", zebra_stripes=True),
@@ -2951,16 +3133,42 @@ class ApprovalsPanel(Vertical):
 
     def on_mount(self) -> None:
         self.query_one(DataTable).add_columns("Request", "Project", "Sent by", "Runtime", "Size", "When")
-        self.reload()
+        if self.fetch_now: self.reload()
 
     def reload(self) -> None:
+        self.fetch()
+
+    @work(thread=True, exclusive=True, group="approvals")
+    def fetch(self) -> None:
         try: rows = as_list(self.call("deployment_requests"))
         except Exception: return
+        try: self.app.call_from_thread(self.render_rows, rows)
+        except Exception: pass
+
+    def render_rows(self, rows: list[dict]) -> None:
+        """Show the waiting projects; tell the host when a new one arrives."""
+        ids = {int(item["id"]) for item in rows}
+        if self.known is not None:
+            for item in rows:
+                if int(item["id"]) not in self.known:
+                    self.app.notify(f"{item.get('display_name') or 'A member'} wants to run "
+                                    f"{item.get('app_name') or 'a project'} on this laptop. Review it under "
+                                    "Project requests.", title="Project request", timeout=12)
+        self.known = ids
+        table = self.query_one(DataTable)
+        selected = None
+        if table.row_count:
+            try: selected = str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+            except Exception: selected = None
+        if [item["id"] for item in rows] == [item["id"] for item in self.rows] and table.row_count == len(rows):
+            self.rows = rows; return                  # nothing new: the cursor stays where it is
         self.rows = rows
-        table = self.query_one(DataTable); table.clear()
+        table.clear()
         for item in rows:
             table.add_row(str(item["id"]), item.get("app_name", ""), item.get("display_name", ""), item.get("runtime", ""),
                           human_size(item.get("upload_bytes", 0)), relative_time(item.get("created_at", "")), key=str(item["id"]))
+        for index, item in enumerate(rows):
+            if str(item["id"]) == selected: table.move_cursor(row=index); break
 
     @on(Button.Pressed)
     def pressed(self, event: Button.Pressed) -> None:
@@ -3144,6 +3352,30 @@ class AdminDashboard(Screen):
         self.limits_loaded = False
         self.action_reload(); self.set_interval(4.0, self.action_reload)
         self.load_specs()
+        import threading
+        self.leaving = threading.Event()
+        self.live_updates()
+
+    def on_unmount(self) -> None:
+        leaving = getattr(self, "leaving", None)
+        if leaving is not None: leaving.set()
+
+    @work(thread=True, exclusive=True, group="admin-live")
+    def live_updates(self) -> None:
+        """Refresh the moment anything changes: a project request, a join request, a member."""
+        waiter = live_waiter(getattr(self.call, "__self__", None) or getattr(self, "session", None))
+        if waiter is None: return
+        version = -1
+        try:
+            while not self.leaving.is_set():
+                try: latest = int(as_dict(waiter.call("chat_wait", since=version, timeout=10)).get("version", 0))
+                except Exception:
+                    if self.leaving.wait(3): return
+                    continue
+                if version != -1 and latest != version: self.call_ui(self.action_reload)
+                version = latest
+        finally:
+            waiter.close()
 
     # ------------------------------------------------------------- pages
 
@@ -3208,6 +3440,10 @@ class AdminDashboard(Screen):
         usage = as_dict(optional("members_usage", {}))
         app_usage = as_list(optional("app_usage", []))
         self.call_ui(self.render_pipeline, as_list(optional("all_requests", [])))
+        # Project requests were loaded only when the dashboard opened, so one
+        # sent while it was open never appeared. They refresh with the rest.
+        waiting = optional("deployment_requests", None)
+        if waiting is not None: self.call_ui(self.query_one(ApprovalsPanel).render_rows, as_list(waiting))
         self.call_ui(self.render_access, info, requests)
         self.call_ui(self.render_tables, devices, apps, policy, usage, app_usage)
 
@@ -3951,8 +4187,11 @@ def current_network_for(server: dict) -> dict:
     try: choices = network_choices()
     except Exception: choices = []
     if not choices: raise RuntimeError("Connect this laptop to a Wi-Fi or LAN first.")
-    chosen = next((item for item in choices if item["network"] == saved.get("network")), choices[0])
+    from core.system.network import matching_choice
+    index = matching_choice(choices, saved) if saved.get("mode", "network") == "network" else None
+    chosen = choices[index or 0]
     return {"mode": "network", "network": chosen["network"], "address": chosen["address"], "title": chosen["title"],
+            "interface": chosen.get("interface", ""),
             "listed": saved.get("listed", True) is not False, "approve_joins": bool(saved.get("approve_joins"))}
 
 

@@ -66,6 +66,54 @@ MAX_SWEEP_ADDRESSES = 1800
 MAX_NETWORK_SIZE = 512
 
 
+# ------------------------------------------------------- one interface only
+#
+# A host can put a server on one interface: the LAN cable, say, while the same
+# laptop is also on the Wi-Fi, perhaps on the very same network. Matching
+# addresses is not enough then, so every datagram is traced to the interface
+# it really arrived on (IP_PKTINFO), and announcements are pinned to the
+# chosen interface (SO_BINDTODEVICE where the kernel allows it).
+
+_PKTINFO = getattr(socket, "IP_PKTINFO", 8)
+_BINDTODEVICE = getattr(socket, "SO_BINDTODEVICE", 25)
+
+
+def _want_arrival_interface(sock: socket.socket) -> bool:
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, _PKTINFO, 1); return True
+    except (OSError, AttributeError):
+        return False
+
+
+def _receive(sock: socket.socket, size: int, traced: bool) -> tuple[bytes, tuple, int]:
+    """One datagram, who sent it, and the index of the interface it arrived on (0 = unknown)."""
+    if not traced or not hasattr(sock, "recvmsg"):
+        data, address = sock.recvfrom(size); return data, address, 0
+    import struct
+    data, ancillary, _flags, address = sock.recvmsg(size, socket.CMSG_SPACE(12))
+    for level, kind, value in ancillary:
+        if level == socket.IPPROTO_IP and kind == _PKTINFO and len(value) >= 4:
+            return data, address, struct.unpack("I", value[:4])[0]
+    return data, address, 0
+
+
+def _pin_to_interface(sock: socket.socket, interface: str | None) -> None:
+    if not interface: return
+    try: sock.setsockopt(socket.SOL_SOCKET, _BINDTODEVICE, interface.encode() + b"\0")
+    except (OSError, AttributeError): pass       # not permitted here: the source address still pins it
+
+
+def arrived_elsewhere(index: int, interface: str | None) -> bool:
+    """True when a datagram provably came in on an interface other than the chosen one."""
+    if not interface or not index: return False
+    from core.system.network import interface_index
+    wanted = interface_index(interface)
+    if not wanted: return False
+    if index == wanted: return False
+    from core.system.network import interface_name
+    return interface_name(index) != "lo"        # this laptop asking itself is always answered
+
+
 def _visible_to(address: str, visible) -> bool:
     """Whether a device at this address may see the server at all.
 
@@ -91,7 +139,8 @@ def _parse_visible(visible):
 
 
 def serve_discovery(server_name: str, control_port: int, discovery_port: int, stop: threading.Event,
-                    visible=None, extra: dict | None = None) -> None:
+                    visible=None, extra: dict | None = None, interface: str | None = None,
+                    address: str | None = None) -> None:
     """Answer probes until told to stop.
 
     Bound to 0.0.0.0 so a probe arriving on any interface is heard, and the
@@ -111,16 +160,20 @@ def serve_discovery(server_name: str, control_port: int, discovery_port: int, st
         pass
     sock.bind(("0.0.0.0", discovery_port))
     sock.settimeout(1)
+    traced = bool(interface) and _want_arrival_interface(sock)
     try:
         while not stop.is_set():
-            try: message, address = sock.recvfrom(1024)
+            try: message, sender, arrived = _receive(sock, 1024, traced)
             except socket.timeout: continue
             except OSError: continue
             if message.strip() != DISCOVERY_MESSAGE: continue
-            if not _visible_to(address[0], networks): continue
+            if not _visible_to(sender[0], networks): continue
+            # Someone on the Wi-Fi asking about a server on the LAN cable gets
+            # no answer at all, even when both are on one network.
+            if arrived_elsewhere(arrived, interface): continue
             payload = json.dumps({"protocol": 1, "name": server_name,
                                   "control_port": control_port, **(extra or {})}).encode()
-            try: sock.sendto(payload, address)
+            try: sock.sendto(payload, sender)
             except OSError: continue
     finally:
         sock.close()
@@ -139,22 +192,32 @@ def serve_discovery(server_name: str, control_port: int, discovery_port: int, st
 # all three.
 
 ANNOUNCE_MESSAGE = "STRATUS_HERE_V1"
+# Sent once when a server stops, so Join screens drop it at once instead of
+# waiting for it to go quiet.
+GOODBYE_MESSAGE = "STRATUS_GONE_V1"
 ANNOUNCE_PORT = 5052
 ANNOUNCE_GROUP = "239.255.80.52"
 ANNOUNCE_INTERVAL = 2.0
 
 
-def announcement(server_name: str, control_port: int, extra: dict | None = None) -> bytes:
-    return json.dumps({"kind": ANNOUNCE_MESSAGE, "protocol": 1, "name": server_name,
-                       "control_port": control_port, **(extra or {})}).encode()
+def announcement(server_name: str, control_port: int, extra: dict | None = None,
+                 kind: str = ANNOUNCE_MESSAGE) -> bytes:
+    return json.dumps({"protocol": 1, "name": server_name, "control_port": control_port,
+                       **(extra or {}), "kind": kind}).encode()
 
 
-def _announce_targets(visible) -> list[tuple[str, list[str]]]:
-    """Which local addresses to announce from, and where to send each time."""
+def _announce_targets(visible, interface: str | None = None,
+                      address: str | None = None) -> list[tuple[str, list[str]]]:
+    """Which local addresses to announce from, and where to send each time.
+
+    With a chosen interface (or address), only that one: a second interface on
+    the same network would otherwise carry the announcement there too.
+    """
     import ipaddress
     from core.system.network import local_interfaces
 
     networks = _parse_visible(visible)
+    chosen = address
     try: interfaces = local_interfaces()
     except Exception: interfaces = []
     targets = []
@@ -162,6 +225,8 @@ def _announce_targets(visible) -> list[tuple[str, list[str]]]:
         try: address = ipaddress.ip_address(item["address"])
         except (KeyError, ValueError): continue
         if networks and not any(address in network for network in networks): continue
+        if interface and item.get("interface") not in (interface, None): continue
+        if chosen and item["address"] != chosen: continue
         destinations = [item["broadcast"]] if item.get("broadcast") else []
         destinations.append(ANNOUNCE_GROUP)
         if not networks: destinations.append("255.255.255.255")
@@ -171,7 +236,8 @@ def _announce_targets(visible) -> list[tuple[str, list[str]]]:
 
 def announce_forever(server_name: str, control_port: int, stop: threading.Event, visible=None,
                      extra: dict | None = None, port: int = ANNOUNCE_PORT,
-                     interval: float = ANNOUNCE_INTERVAL) -> None:
+                     interval: float = ANNOUNCE_INTERVAL, interface: str | None = None,
+                     address: str | None = None) -> None:
     """Tell every chosen network that this server exists, until told to stop.
 
     The interface list is read again every few rounds, so a laptop that joins
@@ -180,9 +246,8 @@ def announce_forever(server_name: str, control_port: int, stop: threading.Event,
     payload = announcement(server_name, control_port, extra)
     rounds = 0
     targets: list[tuple[str, list[str]]] = []
-    while not stop.is_set():
-        if rounds % 5 == 0: targets = _announce_targets(visible)
-        rounds += 1
+
+    def send(message: bytes) -> None:
         for source, destinations in targets:
             try:
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -190,16 +255,25 @@ def announce_forever(server_name: str, control_port: int, stop: threading.Event,
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
                 try: sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(source))
                 except OSError: pass
+                _pin_to_interface(sock, interface)
                 sock.bind((source, 0))
             except OSError:
                 continue
             try:
                 for destination in destinations:
-                    try: sock.sendto(payload, (destination, port))
+                    try: sock.sendto(message, (destination, port))
                     except OSError: continue
             finally:
                 sock.close()
+
+    while not stop.is_set():
+        if rounds % 5 == 0: targets = _announce_targets(visible, interface, address)
+        rounds += 1
+        send(payload)
         stop.wait(interval)
+    # A stopped (or renamed, or moved) server says so, rather than lingering
+    # on everyone's Join screen until it is noticed to be quiet.
+    if targets: send(announcement(server_name, control_port, extra, kind=GOODBYE_MESSAGE))
 
 
 def listen_for_announcements(on_server, stop: threading.Event, port: int = ANNOUNCE_PORT) -> None:
@@ -237,13 +311,19 @@ def listen_for_announcements(on_server, stop: threading.Event, port: int = ANNOU
         except OSError:
             pass
     sock.settimeout(0.5)
+    traced = _want_arrival_interface(sock)
     try:
         while not stop.is_set():
-            try: data, address = sock.recvfrom(4096)
+            try: data, address, arrived = _receive(sock, 4096, traced)
             except socket.timeout: continue
             except OSError: continue
             item = parse_announcement(data, address[0])
             if item is not None:
+                # Which of this laptop's interfaces heard it: "seen on the LAN
+                # cable" is how two listings of one server are told apart.
+                from core.system.network import interface_name
+                seen_on = interface_name(arrived)
+                if seen_on: item["seen_on"] = seen_on
                 try: on_server(item)
                 except Exception: pass
     finally:
@@ -253,16 +333,99 @@ def listen_for_announcements(on_server, stop: threading.Event, port: int = ANNOU
 def parse_announcement(data: bytes, source: str) -> dict | None:
     try:
         item = json.loads(data)
-        if not isinstance(item, dict) or item.get("kind") != ANNOUNCE_MESSAGE: return None
+        if not isinstance(item, dict) or item.get("kind") not in (ANNOUNCE_MESSAGE, GOODBYE_MESSAGE): return None
         port = int(item["control_port"])
         if not 0 < port < 65536: return None
     except (ValueError, KeyError, TypeError):
         return None
-    clean = {key: item[key] for key in ("name", "visibility", "network_title", "public_address")
+    clean = {key: item[key][:80] for key in ("name", "visibility", "network_title", "public_address", "server_id",
+                                              "host_name", "locked", "approval", "bound_address", "interface")
              if isinstance(item.get(key), str)}
     clean["name"] = str(clean.get("name") or "Stratus Server")[:80]
     clean.update({"protocol": 1, "control_port": port, "host": source, "found_by": "announcement"})
+    if item.get("kind") == GOODBYE_MESSAGE: clean["gone"] = True
     return clean
+
+
+# ------------------------------------------------------------ what is listed
+#
+# A Join screen used to keep every server it had ever heard for as long as it
+# was open, keyed by address, and the first name heard for an address stuck.
+# A stopped server, or one renamed since, stayed on the list. This keeps only
+# what is still answering, once per server.
+
+# Announcements arrive every ANNOUNCE_INTERVAL seconds and the Join screen
+# re-asks the servers it knows every few seconds, so a live server is always
+# refreshed well inside this; a stopped one is gone within it.
+SEEN_TTL = 8.0
+
+
+def server_key(item: dict) -> str:
+    """One key per server: its id when it sends one, else its address."""
+    identifier = str(item.get("server_id") or "").strip()
+    if identifier: return "id:" + identifier
+    return f"at:{item.get('host')}:{item.get('control_port')}"
+
+
+class ServerList:
+    """Servers heard recently, one entry per server, oldest dropped. Thread-safe."""
+
+    def __init__(self, ttl: float = SEEN_TTL):
+        self.ttl = ttl
+        self.lock = threading.Lock()
+        self.entries: dict[str, dict] = {}
+
+    def note(self, item: dict, now: float | None = None) -> bool:
+        """Record one answer or announcement. True when what is listed changed."""
+        now = time.monotonic() if now is None else now
+        try: port = int(item["control_port"]); host = str(item["host"])
+        except (KeyError, TypeError, ValueError): return False
+        if item.get("gone"): return self.forget(item)
+        key = server_key(item)
+        with self.lock:
+            # Older servers send no id; once the same address answers with an
+            # id, the address-keyed entry is the same server and goes.
+            address_key = f"at:{host}:{port}"
+            changed = key != address_key and self.entries.pop(address_key, None) is not None
+            before = self.entries.get(key)
+            entry = dict(item, host=host, control_port=port, seen=now)
+            if before and before.get("host") != host and now - before.get("seen", 0) < self.ttl:
+                # Heard two ways (two interfaces): it is listed once, by the
+                # address and interface the server is really bound to.
+                bound = item.get("bound_address") or before.get("bound_address")
+                if host != bound:
+                    entry["host"] = before["host"]
+                    if before.get("seen_on"): entry["seen_on"] = before["seen_on"]
+                    else: entry.pop("seen_on", None)
+            entry.pop("gone", None)
+            self.entries[key] = entry
+            if before is None: return True
+            visible = ("name", "host", "network_title", "locked", "approval", "host_name", "seen_on")
+            return changed or any(before.get(field) != entry.get(field) for field in visible)
+
+    def forget(self, item: dict) -> bool:
+        with self.lock:
+            removed = False
+            for key in {server_key(item), f"at:{item.get('host')}:{item.get('control_port')}"}:
+                removed = self.entries.pop(key, None) is not None or removed
+            return removed
+
+    def prune(self, now: float | None = None) -> bool:
+        """Drop servers not heard from within the time limit. True when any went."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            stale = [key for key, entry in self.entries.items() if now - entry.get("seen", 0) > self.ttl]
+            for key in stale: del self.entries[key]
+            return bool(stale)
+
+    def current(self, now: float | None = None) -> list[dict]:
+        self.prune(now)
+        with self.lock:
+            return sorted((dict(entry) for entry in self.entries.values()),
+                          key=lambda entry: (str(entry.get("name", "")).lower(), entry["host"], entry["control_port"]))
+
+    def addresses(self) -> list[str]:
+        with self.lock: return sorted({entry["host"] for entry in self.entries.values()})
 
 
 def _probe_targets(discovery_port: int) -> list[tuple[str | None, list[str]]]:
@@ -298,6 +461,12 @@ def discover(discovery_port: int = 5051, timeout: float = DEFAULT_TIMEOUT) -> li
     results: dict[tuple[str, int], dict] = {}
     sockets: list[socket.socket] = []
     plan: list[tuple[socket.socket, list[str]]] = []
+    seen_on: dict[int, str] = {}
+    try:
+        from core.system.network import local_interfaces
+        names = {item["address"]: item.get("interface", "") for item in local_interfaces()}
+    except Exception:
+        names = {}
 
     for source, destinations in _probe_targets(discovery_port):
         try:
@@ -311,6 +480,7 @@ def discover(discovery_port: int = 5051, timeout: float = DEFAULT_TIMEOUT) -> li
             continue
         sockets.append(sock)
         plan.append((sock, destinations))
+        if source and names.get(source): seen_on[sock.fileno()] = names[source]
 
     if not sockets: return []
 
@@ -335,6 +505,7 @@ def discover(discovery_port: int = 5051, timeout: float = DEFAULT_TIMEOUT) -> li
                 try:
                     item = json.loads(data)
                     item["host"] = address[0]
+                    if seen_on.get(sock.fileno()): item.setdefault("seen_on", seen_on[sock.fileno()])
                     results[(address[0], int(item["control_port"]))] = item
                 except (ValueError, KeyError, TypeError):
                     continue

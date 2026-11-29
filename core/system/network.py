@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import socket
+import re
 from pathlib import Path
 
 
@@ -298,11 +299,67 @@ def network_choices(include_virtual: bool = False) -> list[dict]:
         ssid = _wifi_name(item["interface"]) if kind == "wifi" else ""
         title = KIND_LABELS.get(kind, "Network")
         if ssid: title = f"{title} · {ssid}"
-        choices.append({**item, "kind": kind, "ssid": ssid, "title": title,
-                        "label": f"{title}  ({item['address']} on {item['network']})"})
+        choices.append({**item, "kind": kind, "ssid": ssid, "title": title})
+    # Every interface is its own choice, even when two of them are on the
+    # same network (a laptop on the Wi-Fi with a LAN cable to the same
+    # router, or straight to the other laptop). Two that would read the same
+    # are told apart by the interface's name, so "LAN cable" and "Wi-Fi" never
+    # merge and the host can pick the cable alone.
+    titles = [entry["title"] for entry in choices]
+    networks = [entry["network"] for entry in choices]
+    for entry in choices:
+        if titles.count(entry["title"]) > 1 or networks.count(entry["network"]) > 1:
+            entry["title"] = f"{entry['title']} · {entry['interface']}"[:80]
+        entry["label"] = f"{entry['title']}  ({entry['interface']} · {entry['address']} on {entry['network']})"
     order = {"wifi": 0, "ethernet": 1, "other": 2, "vpn": 3, "virtual": 4}
     choices.sort(key=lambda entry: order.get(entry["kind"], 9))
     return choices
+
+
+def matching_choice(choices: list[dict], wanted: dict | None) -> int | None:
+    """Which of `choices` a saved network setting means: its interface first, then address, then network."""
+    wanted = wanted or {}
+    for field in ("interface", "address", "network"):
+        value = wanted.get(field)
+        if not value: continue
+        for index, item in enumerate(choices):
+            if item.get(field) == value: return index
+    return None
+
+
+INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.:@-]{1,15}$")
+
+
+def interface_index(name: str) -> int:
+    """The kernel's number for an interface, or 0 when there is none by that name."""
+    try: return socket.if_nametoindex(name) if name else 0
+    except (OSError, ValueError): return 0
+
+
+def interface_name(index: int) -> str:
+    try: return socket.if_indextoname(int(index)) if index else ""
+    except (OSError, ValueError): return ""
+
+
+def neighbour_devices(address: str) -> set[str]:
+    """The interfaces this machine has seen a neighbour on (from the kernel's neighbour table).
+
+    A device that reached the server over the Wi-Fi is in the table on the
+    Wi-Fi interface, even when the cable is on the same network; that is how a
+    connection is traced to the interface it really came in on.
+    """
+    import subprocess
+    try:
+        result = subprocess.run(["ip", "-4", "neigh", "show", "to", str(address)],
+                                capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    devices = set()
+    for line in (result.stdout or "").splitlines():
+        parts = line.split()
+        if "FAILED" in parts or "INCOMPLETE" in parts: continue
+        if "dev" in parts and parts.index("dev") + 1 < len(parts): devices.add(parts[parts.index("dev") + 1])
+    return devices
 
 
 # Where a server can be seen. "network" keeps it to the one network the host
@@ -320,8 +377,11 @@ def normalise_visibility(value) -> dict:
     mode = value.get("mode") if value.get("mode") in VISIBILITY_MODES else "all"
     result = {"mode": mode, "network": "", "address": "", "title": str(value.get("title") or "")[:80],
               "listed": value.get("listed", True) is not False,
-              "approve_joins": bool(value.get("approve_joins", False))}
+              "approve_joins": bool(value.get("approve_joins", False)), "interface": ""}
     if mode == "network":
+        # The interface the host picked: the server lives on that one alone.
+        name = str(value.get("interface") or "")
+        if INTERFACE_NAME.match(name): result["interface"] = name
         try:
             result["network"] = str(ipaddress.ip_network(str(value.get("network")), strict=False))
             result["address"] = str(ipaddress.ip_address(str(value.get("address"))))
@@ -334,7 +394,8 @@ def normalise_visibility(value) -> dict:
 
 def describe_visibility(value) -> str:
     setting = normalise_visibility(value)
-    where = (f"{setting['title'] or 'one network'} ({setting['network']})" if setting["mode"] == "network"
+    where = (f"{setting['title'] or 'one network'} ({setting['network']}"
+             + (f" on {setting['interface']} only" if setting["interface"] else "") + ")" if setting["mode"] == "network"
              else "every network this computer is on")
     kind = "public, listed on" if setting["listed"] else "private, reachable only by join code on"
     return f"{kind} {where}"
