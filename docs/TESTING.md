@@ -1,0 +1,57 @@
+# Linux validation checklist
+
+Run `./stratus.sh test` first; it must report OK before manual testing.
+
+## Interface
+
+1. `./stratus.sh` opens the full-screen first-run screen, not a text prompt.
+2. The drive table lists real mounted drives with free space, and warns when the
+   selected filesystem is exFAT/NTFS.
+3. The host dashboard opens in a second terminal window on your desktop
+   (GNOME, KDE, XFCE, MATE, Cinnamon or LXQt).
+4. On a joining device, the join screen lists the host by name; a wrong token
+   shows one inline error and keeps the screen open.
+5. In Chat, sending a message keeps the conversation open, clears the composer
+   and keeps focus there; a second device's message appears within a second.
+6. Unread counts appear next to other conversations in the sidebar.
+7. `/file /path/to/something.pdf` attaches, and the object appears in Drive.
+8. In Drive, upload/download/rename/delete each leave the table on screen and
+   refresh it; errors appear as notifications.
+9. Escape goes back exactly one level from every screen.
+10. Resize the terminal window: no screen breaks or overlaps.
+
+## Member projects
+
+1. From a second identity, send a folder or `.zip` for each kind: a static
+   site, a Flask app, an Express app, a Java program and a project with
+   `schema.sql`. Each appears under the host's **Project requests**.
+2. **Review** shows the detected runtime, its dependencies (already being
+   downloaded) and whether it fits this laptop. Approve it.
+3. Each reaches **Running** and its link answers in a browser (HTTP 200).
+4. Send a Go or C++ project: it is refused at once with the reason.
+5. Confirm no plaintext in the database:
+   `sqlite3 <storage>/platform/stratus.db 'select payload from encrypted_messages limit 1;'`
+
+## Confinement
+
+1. Deploy a guest application that tries to read `~/.config/stratus/device.json`
+   and confirm it cannot, while its own data directory still works.
+2. Check the unit exists while running: `systemctl --user list-units 'stratus-*'`.
+3. Stop it from the terminal and confirm the unit is gone.
+4. If the host cannot run user services, confirm `runtime.log` says so rather
+   than silently running unconfined.
+
+## Platform
+
+1. Clone into a fresh Ubuntu VM and run `./stratus.sh`.
+2. Verify loop/CD/boot devices are absent from storage choices.
+3. Select an external disk and verify the expected UUID in `config/storage.json`.
+4. Confirm built-in apps install automatically and receive ports.
+5. Join from a second Linux client through discovery.
+6. Confirm two devices get distinct stable IDs and per-device folders.
+7. Send General/direct/group encrypted messages and inspect SQLite to confirm plaintext is absent.
+8. Upload private/public/direct/group files and confirm ciphertext is stored.
+9. Download on an authorized device; verify unauthorized devices cannot list/decrypt the object.
+10. Enable Medium hosting, request a deployment remotely, approve it locally, and verify CPU/RAM/data limits.
+11. Restart the host and confirm auto-start apps return without trusting stale PIDs.
+12. Unmount the configured external disk and confirm startup refuses the UUID mismatch/missing mount.

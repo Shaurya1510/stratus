@@ -1,0 +1,9 @@
+{
+  "name": "node-todo",
+  "version": "1.0.0",
+  "description": "A to-do list in plain Node.js, no dependencies",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
