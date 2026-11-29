@@ -74,7 +74,7 @@ core/                   THE PLATFORM — Python
   interface/            Everything the user sees
 
 
-tests/                  420 automated tests
+tests/                  511 automated tests
 docs/                   This guide and the other documentation
 config/                 Example configuration
 ```
@@ -86,7 +86,7 @@ system, `tests/` proves it works.**
 
 ## 3. The shell layer — `shell/`
 
-2,805 lines of Bash. This is where the Linux and Shell Programming content of
+2,829 lines of Bash (2,965 with `stratus.sh`). This is where the Linux and Shell Programming content of
 the project lives. Every script is heavily commented in place — this section
 explains the design; the files explain the lines.
 
@@ -148,7 +148,7 @@ binary="${entry%%:*}"    # ss          — strip the longest match of :* from th
 package="${entry##*:}"   # iproute2    — strip everything up to the last colon
 ```
 
-### `doctor.sh` — 341 lines
+### `doctor.sh` — 346 lines
 
 Twelve groups of checks, each printing pass, warning or failure, then a summary.
 Exits 0 when healthy and 1 when anything failed, so it composes:
@@ -159,6 +159,8 @@ identity file **and its permissions**, the configured server, whether the proces
 is actually alive, whether the ports are listening, storage space and filesystem
 type, **the drive UUID against the recorded one**, the platform database, every
 hosted application, networking, the firewall, and confinement availability.
+The firewall check reads `/etc/ufw/ufw.conf` when `ufw status` needs root, so an
+active ufw that would drop members' connections is no longer reported as off.
 
 The UUID check is the one people find surprising. Stratus records which drive it
 was set up on. If you plug in a different USB stick that happens to mount at the
@@ -232,12 +234,15 @@ The parts that matter for real safety:
 Retention keeps the newest N archives. Backups that fill the drive they protect
 are a real failure mode.
 
-### `netcheck.sh` — 225 lines
+### `netcheck.sh` — 244 lines
 
 Diagnoses the three things joining depends on: an address other machines can
 reach, an open control port, and working UDP broadcast.
 
-`--fix` opens the firewall — but only for private address ranges
+ufw with its default drop policy silently drops members' connections (their
+join times out). `ufw status` needs root, so netcheck also reads `ufw.conf`
+to tell whether the firewall is on. `--fix` opens the control and discovery
+ports and the project port range — but only for private address ranges
 (192.168/16, 10/8, 172.16/12). Opening a port to the whole internet when the
 host happens to be on a public network would expose the server far beyond the
 classroom.
@@ -289,7 +294,7 @@ of silently accepting a possible impostor.
 
 ### `core/platform/` — storage, protocol and rules
 
-**`database.py` (773 lines)** — SQLite with WAL mode and a lock around a shared
+**`database.py` (855 lines)** — SQLite with WAL mode and a lock around a shared
 connection. Tables for deployments, events, devices, hosting policy, deployment
 requests, encrypted messages, encrypted files, conversations and members, app
 tickets and sealed key blobs. Encrypted file *contents* live on disk; only
@@ -323,17 +328,33 @@ app's own data, `PrivateTmp`, `NoNewPrivileges`, a syscall filter, and cgroup
 CPU/memory/task limits. Sandboxing applies to systemd *services*, not to
 `--scope` units, which is why applications run as transient units.
 
-**`deployment.py` (782 lines)** — takes an uploaded archive to a running
+**`deployment.py` (837 lines)** — takes an uploaded archive to a running
 application. Safe extraction (path traversal, symlinks and hardlinks rejected),
 manifest parsing, port allocation, dependency install for Python and Node, the
 optional build step, then a confined start with a three-tier fallback: full
 sandbox, then resource limits only, then a plain process with a warning written
-to the log. It never pretends an app is confined when it is not.
+to the log. It never pretends an app is confined when it is not. The project
+is told to listen on `$HOST` (`127.0.0.1`) and an internal port; a project that
+listens on every address still runs, with a warning in its log.
+
+**`proxy.py` (230 lines)** — the door in front of every hosted project. The
+owner chooses who may open it: Private, Private + chosen friends and groups, or
+Public. Apps → Open asks the server for a one-time ticket (valid for a minute);
+the proxy on the project's public port swaps it for a cookie and checks every
+request against the project's current access, so a change, or someone leaving
+a chosen group, applies at once. The proxy's cookie is never passed on to the
+project.
 
 **`network.py`** and **`discovery.py`** — finding the LAN address, the UDP
 broadcast protocol that lets clients discover servers, and the address matching
 behind the join restriction (single addresses, CIDR blocks and ranges, with
-loopback always permitted so the owner cannot lock themselves out).
+loopback always permitted so the owner cannot lock themselves out). Each
+beacon carries the server's id, the machine's name and its interface, so the
+Join screen lists every server once, drops one not heard for 8 seconds and
+removes one at once when it says goodbye on stop. The laptop's own addresses
+are probed directly, so a server on the same laptop is listed as "this laptop".
+Each interface is its own network choice: a server put on Wi-Fi answers and
+accepts connections on Wi-Fi alone, not through the LAN cable.
 
 **`registry.py`** — the servers this machine knows about and which one is
 running. Several servers may exist; only one runs at a time. Servers can also
@@ -344,7 +365,7 @@ directory while the data lives on the disk.
 
 ### `core/interface/` — what the user sees
 
-**`app.py` (4,125 lines)** — the entire terminal interface, built with Textual.
+**`app.py` (4,486 lines)** — the entire terminal interface, built with Textual.
 Every screen follows three rules: no network call on the interface thread,
 screens stay open and update in place, and Escape always goes back exactly one
 level. Contains the join screen, dashboard, chat, drive, applications, members,
@@ -375,7 +396,7 @@ never leave the device that made them.
 
 ## 6. The tests — `tests/`
 
-420 tests in 24 files (a fresh full run: 419 pass, 1 skipped with a stated reason, 0 fail). Run them with `./stratus.sh test` (or `python3 -m pytest tests`). A selection:
+511 tests in 28 files (a fresh full run: 510 pass, 1 skipped with a stated reason, 0 fail). Run them with `./stratus.sh test` (or `python3 -m pytest tests`). A selection:
 
 | File | Covers |
 |---|---|
@@ -387,6 +408,10 @@ never leave the device that made them.
 | `test_manifest.py` | Manifest parsing and rejection |
 | `test_pipeline.py`, `test_dependencies.py` | Detection, dependency download and the build/run pipeline |
 | `test_linux_fixes.py` | Sandbox probe, portable Node/JDK runtimes, `src/` layouts |
+| `test_live_fixes.py` | Discovery ids and expiry, one-click join, no duplicate chat messages, live updates, per-interface isolation |
+| `test_project_access.py` | Private / chosen / Public access, the access proxy and its one-time tickets |
+| `test_host_requests.py` | Project requests reach the host, the firewall check, join timeouts, Drive uploads to the open space |
+| `test_audit_fixes.py` | This laptop's own server in Nearby, stale process ids, members not seeing host paths |
 
 ---
 

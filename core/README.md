@@ -1,6 +1,6 @@
 # `core/` — the platform
 
-11,053 lines of Python, split into four subpackages plus two entry points.
+12,227 lines of Python, split into four subpackages plus two entry points.
 `docs/GUIDE.md` section 4 explains each file in detail.
 
 | Path | What lives there |

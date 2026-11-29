@@ -6,11 +6,12 @@ Owner: **Shaurya Jain**
 ./stratus.sh test
 ```
 
-420 tests in 24 files. A fresh full run on Ubuntu: 419 pass, 1 is skipped with a stated
+511 tests in 28 files. A fresh full run on Ubuntu: 510 pass, 1 is skipped with a stated
 reason, 0 fail. They must all pass before anything is committed.
 
 | File | Tests | Covers |
 |---|---|---|
+| `test_audit_fixes.py` | 11 | This laptop's own server appears in Nearby, older builds are labelled, a reused process id is not taken for the server, members never receive the host's paths or command. |
 | `test_access.py` | 15 | Choosing a network, public and private servers, join codes and join approval. |
 | `test_box_fallback.py` | 12 | Projects still run when Ubuntu blocks the full systemd box; the real reason is kept. |
 | `test_collab_live.py` | 7 | Chat, friends and Drive end to end: a real control server and three people talking through it. |
@@ -20,13 +21,16 @@ reason, 0 fail. They must all pass before anything is committed.
 | `test_discovery.py` | 42 | Finding a server on the local network: broadcast on every interface, subnet scan, announcements. |
 | `test_e2ee.py` | 10 | Encryption round trips, only named recipients can decrypt, the wrong conversation cannot open a message, private keys never enter a public identity. |
 | `test_friends_and_privacy.py` | 19 | Friends, sharing with chosen people, laptop-sized presets, project zips, and a check that reads what the server really stores. |
+| `test_host_requests.py` | 18 | Members' project requests reach the host's Apps and dashboard, ufw is detected without root, join timeouts explain the firewall, Drive uploads go to the open space. |
 | `test_host_flow.py` | 7 | After Create: My Servers with the server running, plus the network list and hotspot. |
 | `test_install_script.py` | 18 | install.sh exercised as a real shell script (first-run setup, broken venvs, git checkouts). |
 | `test_linux_fixes.py` | 8 | Regressions found running every showcase project on Ubuntu: sandbox probe, portable Node/JDK runtimes, `src/` layouts. |
+| `test_live_fixes.py` | 39 | Discovery by server id with 8 s expiry and goodbye on stop, one-click join, no duplicate chat messages, live updates on every change, per-interface isolation. |
 | `test_manifest.py` | 2 | Manifest parsing and rejection of invalid ones. |
 | `test_my_servers.py` | 13 | My Servers and network management: live edits, moving network, warnings. |
 | `test_outage.py` | 5 | The server's network goes down: it stops cleanly, says why, and starts again elsewhere. |
 | `test_pipeline.py` | 38 | Upload a folder: detected, built, started, health-checked, linked; errors in plain words. |
+| `test_project_access.py` | 23 | Private, chosen friends and groups, or Public: enforced on the server and by the access proxy with one-time tickets. |
 | `test_redesign.py` | 20 | Detection, storage limits, membership, policy and demos against the real database and control server. |
 | `test_registry_and_range.py` | 37 | Several servers, drive rediscovery, and join-range rules that never lock the host out. |
 | `test_resilience.py` | 16 | Network dropouts, retries, offline builds and the Wi-Fi picker. |

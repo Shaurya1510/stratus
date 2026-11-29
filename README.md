@@ -9,7 +9,7 @@ One Linux laptop. No internet. No accounts. No company in the middle.</h3>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Linux-1d1740?style=flat-square&logo=linux&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-4a3f9e?style=flat-square&logo=python&logoColor=white">
   <img alt="Bash" src="https://img.shields.io/badge/bash-2%2C900%2B%20lines-2d6a4f?style=flat-square&logo=gnubash&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-420%20passing-2d6a4f?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-511%20%C2%B7%20510%20passing-2d6a4f?style=flat-square">
   <img alt="Encryption" src="https://img.shields.io/badge/encryption-end--to--end-7ee2a8?style=flat-square">
 </p>
 
@@ -32,7 +32,8 @@ on the same Wi-Fi or LAN cable opens Stratus in their terminal and gets:
 - **Encrypted chat**: one-to-one, groups and a General room
 - **An encrypted Drive**: keep files private, or share them with friends and groups
 - **Project hosting**: send a website or app as a folder or a `.zip`. The host
-  approves it, and it goes live on the network with a link everyone can open
+  approves it, and it goes live on the network with a link for the people you
+  choose: only you, chosen friends and groups, or everyone on the server
 
 Everything stays on the host laptop and the drive it chose. **The host stores
 only ciphertext and cannot read anyone's messages or files.** The keys never
@@ -56,25 +57,27 @@ data never leaves the network, and nobody, not even the host, can read it.
 
 | | |
 |---|---|
-| **Private servers on a network you choose** | Host on a specific Wi-Fi or LAN, or on every network the laptop is on. Members find it automatically (broadcast, then a subnet scan if broadcast is blocked) or type the short **join code**. |
-| **Public or private, with a door policy** | Public servers are listed for everyone on the network; private ones answer nobody's search. Access can be open, need a **password**, or wait for the **host to approve** each person. |
+| **Private servers on a network you choose** | Host on a specific Wi-Fi or LAN cable, or on every network the laptop is on. Each interface is its own choice: a server on Wi-Fi answers, announces and accepts connections on Wi-Fi alone. Members find it automatically (broadcast, then a subnet scan if broadcast is blocked) or type the short **join code**. |
+| **A live list of nearby servers** | Each server appears once, with its address, machine name and the interface it was heard on, including a server on this same laptop. A server not heard for 8 s drops off, and one that stops disappears at once. |
+| **Public or private, with a door policy** | Public servers are listed for everyone on the network; private ones answer nobody's search. Access can be open, need a **password**, or wait for the **host to approve** each person. An open server joins in one click; a locked one asks only for its password. |
 | **End-to-end encrypted chat** | General, one-to-one and group conversations, delivered live. Each message is sealed separately for every member (AES-256-GCM, with the key wrapped for each person using ECDH P-256 + HKDF). |
-| **Encrypted Drive** | My drive, Everyone, Friends and Group spaces, with upload, download, rename, delete and search. Filenames are encrypted too. |
+| **Encrypted Drive** | My drive, Everyone, Friends and Group spaces, with upload, download, rename, delete and search. An upload goes to the space selected on the left (shown as *Uploading to*). Filenames are encrypted too. |
+| **Live everywhere** | A new message, file, friend request, member, project request or pipeline stage refreshes the screens of the people it concerns at once. The host's approval list sits in Apps. |
 | **Friends** | Friend requests decide who you can share files with directly. |
 | **Project hosting with auto-detection** | Static sites, **Python** (Flask, FastAPI, Django, plain scripts), **Node.js** (Express and others), **Java** (single file, `src/` tree or plain Maven), plus a **SQLite** database built from `schema.sql`. No config file needed. |
+| **Who may open each project** | Private (only the owner), Private + chosen friends and groups, or Public. The project listens on `127.0.0.1`; an **access proxy** on its public port lets a person in with a one-time ticket and checks every request against the current choice, so a change applies at once. |
 | **Dependencies fetched for you** | `requirements.txt`, the imports in the code, or `package.json` are read, and the packages are **downloaded while the host reviews the project**. A missing Node.js or JDK is downloaded as a portable build. |
 | **Honest refusals** | Go, Rust, C/C++, PHP, Ruby, .NET and the like are refused at once, with a clear reason. A desktop-window program (Tkinter, Pygame…) is refused too. |
 | **Sandboxed projects** | Each project runs as a **systemd user service** in its own box: it can't see the host's home folder, has a read-only system and private `/tmp`, and is held to **cgroup** limits on RAM, CPU and tasks. If Ubuntu blocks the full box, the project still gets its limits and the host is told how to fix it. |
 | **Limits sized to the laptop** | Low / Medium / High presets come from this machine's real RAM and cores. The review screen says *Fits*, *Needs more* (one-click allow) or *Too big for this laptop*. |
-| **A Bash toolkit** | Install, doctor, monitor, logs, backup, netcheck, service, servers and stop: nine scripts plus a shared library. |
+| **A Bash toolkit** | Install, system-setup, doctor, monitor, logs, backup, netcheck, service, servers and stop: ten scripts plus a shared library and the `stratus.sh` launcher (12 files, 2,965 lines). |
 | **Zero setup** | First run installs everything by itself, asks for the administrator password **once**, and adds a Stratus icon to the Desktop and app menu. |
 
 ---
 
 ## 📸 Screenshots
 
-All screenshots are of the real application, running on the Ubuntu laptop with
-three members.
+All screenshots are of the real application, with three members.
 
 <table>
 <tr>
@@ -86,11 +89,11 @@ three members.
 <td><img src="docs/screenshots/workspace-group.png" alt="Group chat"><br><sub><b>Group chat</b>: a project team's private conversation.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/workspace-drive.png" alt="Encrypted drive"><br><sub><b>Drive</b>: private files, shared with everyone, with a friend or with a group.</sub></td>
+<td><img src="docs/screenshots/workspace-drive.png" alt="Encrypted drive"><br><sub><b>Drive</b>: private files, shared with everyone, with a friend or with a group. An upload goes to the space open on the left.</sub></td>
 <td><img src="docs/screenshots/workspace-friends.png" alt="Friends"><br><sub><b>Friends</b>: requests, and who you can share with.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/workspace-apps.png" alt="Hosted applications"><br><sub><b>Apps</b>: members' projects running on the server, each with its own link.</sub></td>
+<td><img src="docs/screenshots/workspace-apps.png" alt="Hosted applications"><br><sub><b>Apps</b>: members' projects with who may open each one, and the host's live approval list.</sub></td>
 <td><img src="docs/screenshots/review-project.png" alt="Project review"><br><sub><b>Review</b>: the host sees what a project is, what it needs and whether it fits, then approves.</sub></td>
 </tr>
 <tr>
@@ -114,6 +117,9 @@ three members.
 - **Projects go through a pipeline.** Detect → host review → download what it
   needs → build in a box → start in a box → health check → link sent to the
   member, or a plain-English reason if it failed.
+- **Projects sit behind an access proxy** (`core/system/proxy.py`). The project
+  listens on `127.0.0.1`; members reach it through the proxy on its public port
+  with a one-time ticket from Apps → Open.
 - **Bash operates the machine.** Installation, diagnostics, monitoring, logs,
   backups, the network, the systemd service and stopping everything cleanly.
 
@@ -140,7 +146,7 @@ Every command goes through one entry point, `./stratus.sh`:
 | `./stratus.sh monitor` | Live view of CPU, memory, disk and per-app resource use (`--watch`) |
 | `./stratus.sh logs` | Log sizes, errors and activity; `--rotate` compresses old logs |
 | `./stratus.sh backup` | Create, list, verify and restore snapshots of a server |
-| `./stratus.sh netcheck` | Address, subnet, ports, firewall and reachability; `--fix` opens ports |
+| `./stratus.sh netcheck` | Address, subnet, ports, firewall (reads `ufw.conf`, so it works without root) and reachability; `--fix` opens ports |
 | `./stratus.sh service install` | Start the server automatically at boot (systemd user service) |
 | `./stratus.sh servers` | My Servers; `--list`, `--scan PATH`, `--forget N`, `--delete N` as text |
 | `./stratus.sh stop` | Stop the server and every project cleanly (`--status` to just look) |
@@ -166,6 +172,9 @@ one line by line.
   documents or other processes, and are held to RAM/CPU/task limits.
 - **Safe uploads.** Archives are checked for path traversal, symlinks,
   hardlinks and decompression bombs before a single byte is written.
+- **Projects open only for the people chosen.** Private, chosen friends and
+  groups, or Public, enforced on the server and by an access proxy with
+  one-time tickets. Members never see a project's paths, command or process.
 - **A review screen, not a virus scanner.** It shows what an upload *does*
   (reads outside its folder, starts programs, sends data out), so the host
   makes an informed decision. It doesn't claim to detect malware.
@@ -199,11 +208,12 @@ core/                   The platform (Python)
   ├── security/         Envelope encryption and device identity
   ├── platform/         Database, membership rules, wire protocol, session
   ├── system/           Storage, sandbox, deployment, detection, prefetch,
-  │                     portable runtimes, presets, network, Wi-Fi, registry
+  │                     portable runtimes, access proxy, presets, network,
+  │                     Wi-Fi, registry
   ├── interface/        The Textual terminal application
   ├── server.py         The control server
   └── client.py         Command-line client
-tests/                  420 automated tests (+ small fixture projects)
+tests/                  511 automated tests in 28 files (+ small fixture projects)
 docs/                   Guide, architecture, hosting, security, testing,
                         screenshots and diagrams
 ```
@@ -220,10 +230,12 @@ docs/                   Guide, architecture, hosting, security, testing,
 
 ## 🧪 Testing
 
-**420 automated tests**: encryption, membership rules, the wire protocol,
-detection of every project type, the deployment pipeline, the sandbox
-fallbacks, network discovery, the terminal interface, and every shell script
-(syntax, strict mode, `--help`, exit codes).
+**511 automated tests in 28 files** (a fresh full run: 510 pass, 1 is skipped
+with a stated reason): encryption, membership rules, the wire protocol,
+detection of every project type, the deployment pipeline, project access and
+the access proxy, the sandbox fallbacks, network discovery, live updates, the
+terminal interface, and every shell script (syntax, strict mode, `--help`,
+exit codes).
 
 ```bash
 ./stratus.sh test                  # built-in runner (unittest)
@@ -233,7 +245,8 @@ python3 -m pytest tests            # or with pytest, if installed
 The suite was also checked end to end on Ubuntu with a second identity. Flask,
 plain Python, Express, plain Node.js, Java, static sites and a SQLite project were
 sent, approved, built with their downloaded packages and reached **Running**
-with HTTP 200. Go and C++ projects were refused.
+with HTTP 200. Go and C++ projects were refused. The team also tested it as
+3 people on 3 devices on one network.
 
 ### What Stratus does not try to do
 
@@ -338,6 +351,8 @@ Then the Stratus home screen opens: **Host a New Server** on this laptop, or
 | The server stops when you log out | `sudo loginctl enable-linger $USER` (or `./stratus.sh setup`) |
 | *"needs packages from the internet"* | The host laptop needs internet once to download a project's packages. Projects with no dependencies build fully offline. |
 | Others can't find your server | `./stratus.sh netcheck --fix`, or share the **join code** shown on the dashboard |
+| Joining times out | The firewall (ufw) drops the connection. `./stratus.sh netcheck --fix` opens the Stratus ports; `./stratus.sh doctor` shows the firewall check |
+| Your project warns that it *listens on every address* | Make it listen on `$HOST` (Stratus sets it to `127.0.0.1`) so members reach it only through the access check |
 | Anything else | `./stratus.sh doctor` tells you what is wrong and how to fix it |
 
 ---

@@ -134,12 +134,20 @@ big for the laptop cannot be approved.
 
 A member chooses Join. Stratus finds servers in two phases: a broadcast
 question on every network interface and, because hotspots and campus Wi-Fi
-often drop broadcasts, a short scan of the local subnet. Public servers also
-announce themselves every two seconds. A private server is joined with its
-join code.
+often drop broadcasts, a short scan of the local subnet. The laptop's own
+addresses are asked directly, so a server on the same laptop is listed too.
+Public servers also announce themselves every two seconds. Each answer carries
+the server's id, the machine's name and the interface it was heard on, so every
+server appears once; a server not heard for 8 seconds is dropped, and a server
+that stops says goodbye and disappears at once. A server placed on one
+interface (Wi-Fi or a LAN cable) answers only on that interface. A private
+server is joined with its join code.
 
-Joining sends the device's public keys and, if required, the password. The
-host lets the person in at once or approves the request. There are no email
+Joining an open server takes one click; a locked one asks only for its
+password. The device's public keys are sent with the request, and the host
+lets the person in at once or approves the request. If the firewall (ufw)
+would drop members, netcheck and doctor say so and netcheck --fix opens the
+ports. There are no email
 accounts: each device has a stable random ID, a device secret and a key pair
 stored locally, and its visible name looks like:
 
@@ -156,12 +164,17 @@ The workspace has five sections:
 * Chats — General, group chats and one-to-one chats, with instant delivery,
   unread counts and encrypted attachments.
 * Drive — My drive, Everyone on this server, and a space for each friend and
-  each group. A file is shared only with the friends and groups chosen for it.
-* Apps — the projects running on the server, each with its own link, and the
-  member's own project requests.
+  each group. An upload goes to the space selected on the left, so its
+  readers are exactly that space's people.
+* Apps — the projects the member may open, each with its own link, and the
+  member's own project requests. For the host, Apps also shows the live list
+  of project requests waiting for approval.
 * Friends — add a friend from the server's members; they must accept. Friends
   can message each other, send files only the two can open, and form groups.
 * Members — everyone on the server.
+
+Every section updates live: a new message, file, friend request, member,
+project request or pipeline stage appears at once for the people it concerns.
 
 
 9. END-TO-END ENCRYPTION
@@ -189,7 +202,9 @@ forward secrecy; both are listed as future work.
 10. HOSTING MEMBERS' PROJECTS
 ----------------------------------------------------------------------
 
-A member sends a project folder or ZIP from Apps. Stratus reads the files and
+A member sends a project folder or ZIP from Apps and chooses who may open it:
+Private (only the owner), Private + chosen friends and groups, or Public. The
+owner or the host can change it later from Apps. Stratus reads the files and
 works out how to run it, so no configuration file is needed:
 
 * Static websites (HTML, CSS, JavaScript), including sites built with
@@ -212,6 +227,11 @@ An approved project moves through Queued, Building, Starting and Health check
 to Running. The member receives a link that is known to answer, or one plain
 sentence explaining what failed (for example a syntax error with its file and
 line), with the log details below it.
+
+The project listens on 127.0.0.1 (the HOST variable) on an internal port. An
+access proxy on its public port lets a request through only with a cookie
+issued for a one-time ticket, and checks every request against the project's
+current access, so a change applies at once.
 
 
 11. SANDBOXING
@@ -264,9 +284,9 @@ Future work:
 ----------------------------------------------------------------------
 
 Running ./stratus.sh once gives a working private cloud with encrypted chat,
-groups, friends, an encrypted drive and safe project hosting. The suite of 420
-automated tests in 24 files covers encryption, access rules, discovery, the
-screens, the shell scripts and the hosting pipeline; a fresh full run on Ubuntu
-passes 419 with 1 skipped for a stated reason. The team also tested it together
-on three laptops on one network, and as a brand-new Ubuntu user with no prior
-setup.
+groups, friends, an encrypted drive and safe project hosting. The suite of 511
+automated tests in 28 files covers encryption, access rules, project access and
+the access proxy, discovery, live updates, the screens, the shell scripts and
+the hosting pipeline; a fresh full run on Ubuntu passes 510 with 1 skipped for
+a stated reason. The team also tested it together as 3 people on 3 devices on
+one network, and as a brand-new Ubuntu user with no prior setup.

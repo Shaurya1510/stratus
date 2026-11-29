@@ -1,2 +1,6 @@
-cryptography>=42,<47
-textual>=1,<8
+# Python packages Stratus installs into .runtime/venv on its first run.
+# Everything else (the control server, discovery, the access proxy, the Bash
+# toolkit) uses only the Python standard library and standard Linux tools.
+cryptography>=42,<47   # AES-256-GCM, P-256 ECDH and HKDF for end-to-end encryption
+textual>=1,<8          # the full-screen terminal interface (brings in rich)
+# Optional, only to run the tests with pytest: python3 -m pip install pytest

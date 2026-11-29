@@ -34,12 +34,31 @@ automatically. Projects with no dependencies build fully offline.
 | Variable | Meaning |
 |---|---|
 | `$PORT` | The port to listen on. Never hard-code a port. |
+| `$HOST` | The address to listen on (`127.0.0.1`). Listen on it, not on `0.0.0.0`, so members reach your project only through the access check. |
 | `$STRATUS_DATA_DIR` | A writable folder that survives restarts and redeploys. |
 | `$HOME` | Set to your data directory, so tools that write to `~` stay inside it. |
 
-**Your project works if it is one process, listening on `$PORT`, speaking
-HTTP.** When it is running, it appears in **Apps** with an address like
-`http://192.168.1.7:8002` that anyone on the network can open.
+**Your project works if it is one process, listening on `$HOST` and `$PORT`,
+speaking HTTP.** When it is running, it appears in **Apps** with an address like
+`http://192.168.1.7:8002`.
+
+## Who may open it
+
+When you press **Run a project…** you choose who may open it:
+
+| Choice | Who can see and open it |
+|---|---|
+| Private | Only you (and the host) |
+| Private + chosen | You and the friends and groups you tick |
+| Public | Everyone on the server |
+
+You (or the host) can change it later with **Apps → Access…**. The choice is
+enforced on the server: the Apps list shows a project only to the people
+allowed. An access proxy sits on the project's public port; **Open** asks the
+server for a one-time ticket, and every request after that is checked against
+the current choice, so a change applies at once. A project that ignores `$HOST`
+and listens on every address still runs, but its log warns that its port can be
+reached past the check.
 
 ## Full-stack projects
 

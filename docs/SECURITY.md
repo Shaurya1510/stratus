@@ -170,6 +170,12 @@ it is layered:
    machine with no systemd user session at all, projects run unboxed with a
    warning, or are refused when the host sets `require_confinement` to 2.
 6. **Resource limits** on memory, CPU, tasks and stored data.
+7. **Access per project.** The owner chooses Private, Private + chosen friends
+   and groups, or Public. The project listens on `127.0.0.1` on an internal
+   port; `core/system/proxy.py` on the public port lets a request through only
+   with a cookie issued for a one-time ticket (`app_link`, valid for a minute)
+   and checks every request against the project's current access. Members
+   never receive a project's paths, start command or process id.
 
 ---
 
@@ -180,8 +186,10 @@ These are understood and accepted for a local-network project of this size.
 - **Messages are encrypted but not signed.** A malicious host could
   re-attribute a message. Signing envelopes would close this.
 - **The network restriction applies to the control server**, not to the ports
-  hosted applications listen on. Reaching those still requires a valid session,
-  which requires a control-server ticket.
+  hosted applications listen on. Reaching those still requires a one-time
+  ticket from the control server. A project that ignores `$HOST` and listens on
+  every address can be reached on its internal port past the check; its log
+  warns about this.
 - **A blocked device may finish requests for up to 30 seconds** before its
   cached record is refreshed.
 - **Trust on first use.** The first time a device is seen its key is accepted

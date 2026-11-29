@@ -33,6 +33,32 @@ Run `./stratus.sh test` first; it must report OK before manual testing.
 5. Confirm no plaintext in the database:
    `sqlite3 <storage>/platform/stratus.db 'select payload from encrypted_messages limit 1;'`
 
+## Project access
+
+1. Send one project as **Private**, one shared with a chosen friend and one as
+   **Public**. In Apps, each member sees only the projects they may open; the
+   host sees all of them.
+2. Open a project from Apps: the browser goes through a one-time ticket. Open
+   the same address directly, without the ticket, and confirm it is refused.
+3. Change a project's access with **Apps → Access…** and confirm the change
+   applies at once, without restarting the project.
+
+## Discovery, joining and live updates
+
+1. With 3 people on 3 devices, each server appears once on the Join screen with
+   its address, machine name and interface; stopping it removes it at once,
+   and a server that disappears without a goodbye drops off after 8 s.
+2. On a laptop with both Wi-Fi and a LAN cable, put the server on Wi-Fi and
+   confirm it cannot be reached through the cable.
+3. An open server joins in one click; a locked one asks only for its password.
+4. With ufw active, a join that times out explains the firewall;
+   `./stratus.sh netcheck` and `./stratus.sh doctor` report ufw as on, and
+   `./stratus.sh netcheck --fix` lets members in.
+5. A message, upload, friend request or project request appears on the other
+   devices at once, and the host's Apps shows each new project request.
+6. In Drive, select a friend on the left and upload: the file goes to that
+   space ("Uploading to:") and only that friend can open it.
+
 ## Confinement
 
 1. Deploy a guest application that tries to read `~/.config/stratus/device.json`

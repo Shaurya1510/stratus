@@ -58,3 +58,9 @@ curses/plain menus in `core/interface/terminal.py` still provide every feature.
 ## Hosted apps
 
 `core/system/detect.py` reads an uploaded folder or ZIP and works out how to run it: static sites, Python (Flask, FastAPI, Django), Node.js (Express), Java and SQLite. No configuration file is needed; a `stratus.yaml` in the project is still honoured if present. Unsupported languages are refused at once. Packages are prefetched while the host reviews the request, and a missing Node.js or JDK is downloaded as a portable build. Uploads pass policy, quota, archive-safety, port and approval checks. Builds and running projects are transient `systemd-run --user` services with ProtectHome, a read-only system, hidden processes and cgroup CPU/RAM limits; the sandbox is tested before use and falls back to limits only, with a clear message, when AppArmor blocks it.
+
+Each project has an access setting (Private, Private + chosen friends and groups, or Public). It listens on `127.0.0.1` on an internal port, and `core/system/proxy.py` serves its public port: a one-time ticket from `app_link` becomes a per-project cookie, and every request is checked against the current access before it is passed on over a connection of its own.
+
+## Discovery and live updates
+
+A server's beacon carries its server id, machine name and interface. The Join screen lists each server once, re-asks listed servers every 3 s, drops one not heard for 8 s and removes one at once when it says goodbye on stop. A server bound to one interface answers, announces and accepts connections on that interface alone. Every change (message, upload, friend request, group, new member, project request, pipeline stage) wakes the members waiting on `chat_wait`, so Chat, Drive, Apps, Friends and Members refresh at once.

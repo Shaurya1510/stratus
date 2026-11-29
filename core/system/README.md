@@ -9,7 +9,8 @@ This is where Python talks to the operating system.
 | `storage.py` | Find real mounted drives with `lsblk`; record and verify the filesystem UUID. Never formats anything. |
 | `sandbox.py` | The confinement policy: the systemd properties that stop a hosted app reading your home directory. |
 | `deployment.py` | Archive to running application: safe extraction, dependency install, build, confined start. |
-| `discovery.py` | UDP broadcast so clients can find servers. |
+| `discovery.py` | UDP broadcast so clients can find servers; each beacon carries the server id, machine name and interface, and entries expire after 8 s. |
+| `proxy.py` | The access proxy in front of every hosted project: one-time tickets, then a per-project cookie checked on every request against Private / chosen / Public. |
 | `network.py` | Which address other machines should use, and which addresses may join. |
 | `registry.py` | The servers this machine knows about, and which one is running. |
 | `desktop.py` | Opening a new terminal window, across fourteen different emulators. |
