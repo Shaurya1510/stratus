@@ -7,9 +7,9 @@ Run `./stratus.sh test` first; it must report OK before manual testing.
 1. `./stratus.sh` opens the full-screen first-run screen, not a text prompt.
 2. The drive table lists real mounted drives with free space, and warns when the
    selected filesystem is exFAT/NTFS.
-3. The host dashboard opens in a second terminal window on your desktop
+3. The host dashboard opens in a terminal window on your desktop
    (GNOME, KDE, XFCE, MATE, Cinnamon or LXQt).
-4. On a joining device, the join screen lists the host by name; a wrong token
+4. On a joining device, the join screen lists the host by name; a wrong password
    shows one inline error and keeps the screen open.
 5. In Chat, sending a message keeps the conversation open, clears the composer
    and keeps focus there; a second device's message appears within a second.
@@ -27,7 +27,8 @@ Run `./stratus.sh test` first; it must report OK before manual testing.
    `schema.sql`. Each appears under the host's **Project requests**.
 2. **Review** shows the detected runtime, its dependencies (already being
    downloaded) and whether it fits this laptop. Approve it.
-3. Each reaches **Running** and its link answers in a browser (HTTP 200).
+3. Each reaches **Running** and its link answers with HTTP 200 (for example
+   `curl -I <link>` from another laptop).
 4. Send a Go or C++ project: it is refused at once with the reason.
 5. Confirm no plaintext in the database:
    `sqlite3 <storage>/platform/stratus.db 'select payload from encrypted_messages limit 1;'`
@@ -46,12 +47,12 @@ Run `./stratus.sh test` first; it must report OK before manual testing.
 1. Clone into a fresh Ubuntu VM and run `./stratus.sh`.
 2. Verify loop/CD/boot devices are absent from storage choices.
 3. Select an external disk and verify the expected UUID in `config/storage.json`.
-4. Confirm built-in apps install automatically and receive ports.
+4. Confirm the STRATUS icon appears on the Desktop and in the app menu.
 5. Join from a second Linux client through discovery.
 6. Confirm two devices get distinct stable IDs and per-device folders.
 7. Send General/direct/group encrypted messages and inspect SQLite to confirm plaintext is absent.
 8. Upload private/public/direct/group files and confirm ciphertext is stored.
 9. Download on an authorized device; verify unauthorized devices cannot list/decrypt the object.
-10. Enable Medium hosting, request a deployment remotely, approve it locally, and verify CPU/RAM/data limits.
-11. Restart the host and confirm auto-start apps return without trusting stale PIDs.
+10. Choose the Medium preset, send a project from a second laptop, approve it on the host, and verify the CPU/RAM/data limits.
+11. Stop and restart the server and confirm its projects are recorded as stopped, not failed.
 12. Unmount the configured external disk and confirm startup refuses the UUID mismatch/missing mount.

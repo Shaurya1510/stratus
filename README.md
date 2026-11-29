@@ -9,7 +9,7 @@ One Linux laptop. No internet. No accounts. No company in the middle.</h3>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Linux-1d1740?style=flat-square&logo=linux&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-4a3f9e?style=flat-square&logo=python&logoColor=white">
   <img alt="Bash" src="https://img.shields.io/badge/bash-2%2C900%2B%20lines-2d6a4f?style=flat-square&logo=gnubash&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-414%20passing-2d6a4f?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-420%20passing-2d6a4f?style=flat-square">
   <img alt="Encryption" src="https://img.shields.io/badge/encryption-end--to--end-7ee2a8?style=flat-square">
 </p>
 
@@ -203,7 +203,7 @@ core/                   The platform (Python)
   ├── interface/        The Textual terminal application
   ├── server.py         The control server
   └── client.py         Command-line client
-tests/                  414 automated tests (+ small fixture projects)
+tests/                  420 automated tests (+ small fixture projects)
 docs/                   Guide, architecture, hosting, security, testing,
                         screenshots and diagrams
 ```
@@ -220,7 +220,7 @@ docs/                   Guide, architecture, hosting, security, testing,
 
 ## 🧪 Testing
 
-**414 automated tests**: encryption, membership rules, the wire protocol,
+**420 automated tests**: encryption, membership rules, the wire protocol,
 detection of every project type, the deployment pipeline, the sandbox
 fallbacks, network discovery, the terminal interface, and every shell script
 (syntax, strict mode, `--help`, exit codes).
@@ -262,8 +262,8 @@ Supervisor: **Nitin Shukla**
 ## ⬇ Download & run
 
 Stratus runs on **Linux** (Ubuntu, Debian, Linux Mint, Kali, Pop!_OS, Fedora,
-Arch, Manjaro, openSUSE…). It needs only **Python 3.10+** and **git** (or a web
-browser to download the ZIP). Everything else is set up automatically.
+Arch, Manjaro, openSUSE…). It needs only **Python 3.10+** and **git** (or use
+**Code → Download ZIP** on GitHub). Everything else is set up automatically.
 
 ### Step 1: Get the code
 

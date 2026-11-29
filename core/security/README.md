@@ -28,17 +28,13 @@ not verify.
 
 ## Why P-256 and AES-GCM
 
-The obvious modern choice is X25519 and ChaCha20-Poly1305, and version 1 of the
-format used exactly that. But browsers cannot do either natively — WebCrypto
-only gained X25519 in Chrome 133 and Firefox 132, and has never had ChaCha20.
+P-256 ECDH, HKDF-SHA256 and AES-256-GCM are standard, widely reviewed and
+implemented by Python's `cryptography` library on top of OpenSSL, so no
+cryptography in Stratus is hand-written. AES-GCM also detects tampering: a
+modified ciphertext or a wrong conversation id simply fails to decrypt.
 
-The alternatives were to ship hand-written cryptography in JavaScript, or to
-choose primitives both sides implement natively. P-256, HKDF and AES-GCM are in
-every browser's WebCrypto and in Python's `cryptography` library. Same security
-level, and it is what allows the terminal and the website to read the same
-conversation.
-
-Version 1 payloads still decrypt, so no existing server loses its history.
+Data written by version 1 of the format (X25519 with ChaCha20-Poly1305) still
+decrypts, so no existing server loses its history.
 
 ## Key pinning
 

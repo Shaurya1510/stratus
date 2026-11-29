@@ -68,7 +68,7 @@ available everywhere, so no cryptography in Stratus is hand-written.
 
 ## 3. Review findings
 
-A review was carried out against the whole codebase before publication. Five
+A review was carried out against the whole codebase before publication. Four
 issues were found, all confirmed by reproducing them rather than by inspection
 alone, and all fixed. Each has a regression test in
 `tests/test_security_hardening.py`, and each of those tests was checked to fail
@@ -86,10 +86,6 @@ user_root = server_root / "users" / device["id"]      # before
 An identifier of `../../../../tmp/x` created directories and wrote a file
 outside the server's storage. Reproduced: the write landed outside the server
 root. Any device holding the join token could do it.
-
-In an earlier version, which also had browser pages (since removed), the same
-value was rendered into HTML attributes, so it was also a script-injection
-vector (see 3.4).
 
 **Fixed** by validating the identifier at registration, the single point where
 a device enters the system: it must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and
@@ -125,7 +121,7 @@ timing cannot be used to recover it.
 ### 3.3 The build step ran outside the sandbox — high
 
 Confinement was applied when an application *started*. Getting there runs
-`pip install`, `npm install` and the manifest's own `build:` line first, and all
+`pip install`, `npm install` and the project's own build command first, and all
 three execute code from the upload: a `setup.py`, a package postinstall script,
 or the build command itself. Those ran as the hosting user with the whole home
 directory in reach — including `~/.config/stratus/device.json`, the private key
@@ -139,28 +135,7 @@ runtime folder, and it may reach the network to fetch dependencies. The system
 call filter is wider than at run time because compilers and package managers
 legitimately fork and exec.
 
-### 3.4 Script injection through an HTML attribute — medium
-
-*Historical: this affected the browser pages of an earlier version, which have
-since been removed; Stratus is now terminal only.* Their escaping helper relied
-on the browser's own serialiser:
-
-```javascript
-const esc = (text) => { const n = document.createElement("div");
-                        n.textContent = text; return n.innerHTML; };   // before
-```
-
-That escapes `<`, `>` and `&` — but **not quotes**. Several values are placed
-inside HTML attributes, including attachment filenames and device ids, both of
-which a member controls. A filename of `x" onmouseover="…` closed the attribute
-and added an event handler. The chat page holds the unsealed device key, so this
-was a path to reading a member's messages.
-
-**Fixed:** the escaper now escapes quotes as well. Verified in a real browser:
-the crafted filename produces one `data-name` attribute, no event handler, and
-the value still reads back intact.
-
-### 3.5 The join token was written into the systemd unit — low
+### 3.4 The join token was written into the systemd unit — low
 
 `shell/service.sh` wrote the token into the unit file. The file was already
 `chmod 600`, so this was not directly exploitable, but the token appeared in
@@ -175,8 +150,10 @@ the value still reads back intact.
 Hosting other people's code is the feature with the largest attack surface, so
 it is layered:
 
-1. **Off by default.** `guest_deploy_enabled` starts at 0.
-2. **Approval required.** The host sees the upload before it runs.
+1. **Host decides.** The host can switch project hosting off, and the Low and
+   Medium presets require the host to approve every project before it runs.
+2. **Unsupported languages refused at once.** Go, Rust, C/C++, PHP, Ruby and
+   .NET never reach the host's queue; the member is told why.
 3. **A review screen, not a virus scanner.** `review_notes()` reports which
    files read outside their own folder, start other programs, send data
    elsewhere, reach Stratus's own storage, or build code at runtime. This is

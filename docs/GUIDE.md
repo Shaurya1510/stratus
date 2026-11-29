@@ -74,7 +74,7 @@ core/                   THE PLATFORM — Python
   interface/            Everything the user sees
 
 
-tests/                  414 automated tests
+tests/                  420 automated tests
 docs/                   This guide and the other documentation
 config/                 Example configuration
 ```
@@ -86,7 +86,7 @@ system, `tests/` proves it works.**
 
 ## 3. The shell layer — `shell/`
 
-2,347 lines of Bash. This is where the Linux and Shell Programming content of
+2,805 lines of Bash. This is where the Linux and Shell Programming content of
 the project lives. Every script is heavily commented in place — this section
 explains the design; the files explain the lines.
 
@@ -123,7 +123,7 @@ is a test for this.
 *The double-source guard.* The first two lines return early if the library is
 already loaded, so sourcing it twice is harmless.
 
-### `install.sh` — 249 lines
+### `install.sh` — 402 lines
 
 Turns a bare Linux machine into one that can run Stratus.
 
@@ -148,7 +148,7 @@ binary="${entry%%:*}"    # ss          — strip the longest match of :* from th
 package="${entry##*:}"   # iproute2    — strip everything up to the last colon
 ```
 
-### `doctor.sh` — 298 lines
+### `doctor.sh` — 341 lines
 
 Twelve groups of checks, each printing pass, warning or failure, then a summary.
 Exits 0 when healthy and 1 when anything failed, so it composes:
@@ -232,7 +232,7 @@ The parts that matter for real safety:
 Retention keeps the newest N archives. Backups that fill the drive they protect
 are a real failure mode.
 
-### `netcheck.sh` — 220 lines
+### `netcheck.sh` — 225 lines
 
 Diagnoses the three things joining depends on: an address other machines can
 reach, an open control port, and working UDP broadcast.
@@ -248,7 +248,7 @@ devices on the same Wi-Fi talking to each other. Stratus cannot work through
 that, and the symptom looks exactly like a bug in the software, so the script
 names it.
 
-### `service.sh` — 233 lines
+### `service.sh` — 249 lines
 
 Generates systemd **user** units — no root required — so the server starts at
 boot and restarts if it crashes. Also installs a timer that runs the monitor and
@@ -261,11 +261,11 @@ so it is written with mode 600.
 
 ## 4. The Python core — `core/`
 
-3,968 lines. Four subpackages plus two entry points.
+11,053 lines. Four subpackages plus two entry points.
 
 ### `core/security/` — encryption and identity
 
-**`e2ee.py` (106 lines)** — the envelope encryption every message and file uses.
+**`e2ee.py` (102 lines)** — the envelope encryption every message and file uses.
 
 The scheme: generate a random content key, encrypt the content once with it,
 then wrap that content key separately for each recipient using a key agreement
@@ -289,41 +289,41 @@ of silently accepting a possible impostor.
 
 ### `core/platform/` — storage, protocol and rules
 
-**`database.py` (384 lines)** — SQLite with WAL mode and a lock around a shared
+**`database.py` (773 lines)** — SQLite with WAL mode and a lock around a shared
 connection. Tables for deployments, events, devices, hosting policy, deployment
 requests, encrypted messages, encrypted files, conversations and members, app
 tickets and sealed key blobs. Encrypted file *contents* live on disk; only
 metadata and envelopes are in the database, so listing a drive is instant no
 matter how large the files are.
 
-**`platform_api.py` (78 lines)** — the membership rules, in one place. Who may
+**`platform_api.py` (85 lines)** — the membership rules, in one place. Who may
 read a conversation, who a file may be shared with, whether an envelope set
 matches what it claims. Every request that reads or writes a conversation or a
 file goes through these functions, so no part of the program can quietly be more
 permissive than another.
 
-**`protocol.py` (36 lines)** — length-prefixed JSON framing over TCP. Four bytes
+**`protocol.py` (53 lines)** — length-prefixed JSON framing over TCP. Four bytes
 of length, then that many bytes of JSON. Simple and unambiguous.
 
-**`session.py` (114 lines)** — the client side. Keeps **one connection open** and
+**`session.py` (150 lines)** — the client side. Keeps **one connection open** and
 reuses it, reconnecting automatically when it drops. Measured at 13× faster per
 request than opening a new connection each time. Also caches directory lookups
 for a few seconds, since they are needed to encrypt every single message.
 
 ### `core/system/` — Linux integration
 
-**`storage.py` (89 lines)** — finds real mounted drives with `lsblk --json`,
+**`storage.py` (280 lines)** — finds real mounted drives with `lsblk --json`,
 filtering out loop devices, snaps and boot partitions. Records the filesystem
 UUID so a wrong drive is detected. Never formats anything.
 
-**`sandbox.py` (104 lines)** — the confinement policy. Builds the systemd
+**`sandbox.py` (252 lines)** — the confinement policy. Builds the systemd
 properties that stop a hosted application reading your home directory:
 `ProtectHome=tmpfs`, `ProtectSystem=strict`, `ReadWritePaths` limited to the
 app's own data, `PrivateTmp`, `NoNewPrivileges`, a syscall filter, and cgroup
 CPU/memory/task limits. Sandboxing applies to systemd *services*, not to
 `--scope` units, which is why applications run as transient units.
 
-**`deployment.py` (282 lines)** — takes an uploaded archive to a running
+**`deployment.py` (782 lines)** — takes an uploaded archive to a running
 application. Safe extraction (path traversal, symlinks and hardlinks rejected),
 manifest parsing, port allocation, dependency install for Python and Node, the
 optional build step, then a confined start with a three-tier fallback: full
@@ -340,11 +340,11 @@ running. Several servers may exist; only one runs at a time. Servers can also
 be rediscovered by scanning a drive, because the registry lives in the home
 directory while the data lives on the disk.
 
-**`presets.py` (5 lines)** — the Low, Medium and High hosting policies.
+**`presets.py` (193 lines)** — the Low, Medium and High hosting policies.
 
 ### `core/interface/` — what the user sees
 
-**`app.py` (1,759 lines)** — the entire terminal interface, built with Textual.
+**`app.py` (4,125 lines)** — the entire terminal interface, built with Textual.
 Every screen follows three rules: no network call on the interface thread,
 screens stay open and update in place, and Escape always goes back exactly one
 level. Contains the join screen, dashboard, chat, drive, applications, members,
@@ -354,11 +354,11 @@ host dashboard, first-run setup and every dialog.
 host administration and first-run, each falling back to plain menus if Textual
 is missing. **`menu.py`** — the curses fallback menu.
 
-### `core/server.py` (293 lines)
+### `core/server.py` (954 lines)
 
 The host. One connection serves many requests; the token is checked on every
 frame but the device is only re-registered every 30 seconds. Admin rights come
-from connecting over loopback. Every action that touches encrypted data goes
+from the host's own device secret, not from the connecting address. Every action that touches encrypted data goes
 through `platform_api`, so the rules are enforced in exactly one place.
 
 Also contains `review_notes()`, which inspects an upload before the host
@@ -369,20 +369,18 @@ read outside the project.
 
 ## 5. Terminal only
 
-Stratus has no website for chat or drive: everything a member does happens in
-the terminal interface, so private keys never leave the device that made them.
-A server created by an older Stratus that still has the browser apps removes
-them when it starts (`retire_builtins` in `core/server.py`).
+Everything a member does happens in the terminal interface, so private keys
+never leave the device that made them.
 
 
 ## 6. The tests — `tests/`
 
-414 tests in 24 files. Run them with `./stratus.sh test` (or `python3 -m pytest tests`). A selection:
+420 tests in 24 files (a fresh full run: 419 pass, 1 skipped with a stated reason, 0 fail). Run them with `./stratus.sh test` (or `python3 -m pytest tests`). A selection:
 
 | File | Covers |
 |---|---|
 | `test_shell.py` | Every script parses, uses strict mode, has a shebang, no CRLF, `--help` works, exit codes are right, library functions are correct |
-| `test_e2ee.py` | Round trips, only named recipients can decrypt, wrong conversation fails, version 1 still readable, keys are in WebCrypto's formats, private keys never leave |
+| `test_e2ee.py` | Round trips, only named recipients can decrypt, wrong conversation fails, version 1 still readable, private keys never leave |
 | `test_control_integration.py` | A real server: keep-alive, bad tokens, drive listing carries no ciphertext, conversation privacy |
 | `test_tui.py` | Screens mount, chat encrypts before sending, drive decrypts names |
 | `test_registry_and_range.py` | Several servers, one running at a time, drive rediscovery, join-range enforcement |

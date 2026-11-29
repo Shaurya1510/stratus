@@ -1,624 +1,272 @@
-STRATUS — COMPLETE PROJECT VISION AND PRODUCT EXPLANATION
+STRATUS — PROJECT VISION AND PRODUCT EXPLANATION
 ======================================================================
 
 1. THE CORE IDEA
 ----------------------------------------------------------------------
 
-Stratus is a Linux-only, local-network cloud and application-hosting
-platform controlled through a powerful terminal interface.
+Stratus is a Linux-only, local-network private cloud and application host,
+controlled from a full-screen terminal interface.
 
-It allows an ordinary Linux laptop or desktop to become a small personal,
-classroom, college, office, event, or community server. Other Linux devices on
-the same local network can discover that server, join it, communicate, exchange
-files, use applications, and—when the owner permits it—upload and host their own
-applications.
+It turns one ordinary Linux laptop or desktop, plus a drive its owner chooses,
+into a small server for a classroom, lab, hackathon team or research group.
+Other Linux devices on the same network discover it, join it, chat, share
+files and send their own projects to be hosted. No internet connection, account
+or subscription is needed.
 
-Stratus does not turn an HDD or SSD into a server by itself. A storage drive
-only holds the data. The host computer supplies the CPU, RAM, operating system,
-network connection, and continuously running Stratus process. Together, the
-host computer and selected drive operate as the Stratus server.
+The drive only holds the data. The host computer supplies the CPU, RAM,
+network connection and the running Stratus process. Together, the host
+computer and its chosen drive are the Stratus server.
 
-The Git repository contains only the reusable Stratus program. Every person
-who clones that code creates an independent Stratus server. Their messages,
-files, policies, identities, applications, logs, and server state stay on the
-storage device they select. Stratus does not upload that private server data
-back to GitHub or to a central Stratus company server.
+The Git repository holds only the program. Everyone who clones it creates an
+independent server, and that server's messages, files, identities, projects and
+logs stay on the drive its owner picked. Nothing is sent back to GitHub or to
+any central service.
 
 
-2. THE EXPERIENCE WE WANT
+2. THE EXPERIENCE
 ----------------------------------------------------------------------
 
-Stratus should feel like a real futuristic terminal operating environment,
-not a collection of small command prompts.
-
-When the user runs:
+The user runs one command:
 
     ./stratus.sh
 
-they see a polished full-screen Stratus interface with a large CLOUD FORGE
-title, good spacing, clear panels, visible keyboard commands, mouse support,
-fast navigation, and screens that remain open while their content updates.
+The first run sets the laptop up by itself: it checks the tools it needs,
+creates its Python environment, asks for the administrator password once for
+the few tasks that need it, downloads a portable Node.js or JDK if a project
+will need one, and adds a STRATUS icon to the Desktop and the app menu. After
+that the same command opens the interface.
 
-The interface must feel continuous:
+The interface behaves like a desktop application inside the terminal:
 
-* A Chat conversation remains visible after a message is sent.
-* New messages appear automatically without returning to a previous menu.
-* The composer remains ready for the next message.
-* Drive remains open after an upload, download, or refresh.
-* Escape returns exactly one level to the previous screen.
-* Arrow keys, Enter, Space, Tab, Escape, shortcuts, and mouse clicks work.
-* Long-running work displays progress instead of making the interface appear
-  frozen.
-* Errors appear as clear notifications without destroying the current screen.
-
-The desired result is similar to a modern desktop application running entirely
-inside a Linux terminal.
+* Screens stay open and update in place; a conversation stays visible after a
+  message is sent.
+* Labels are one to three words; every explanation is an (i) hover tooltip.
+* Sizes are shown as KB/MB/GB, memory in GB and processors in cores.
+* Encryption, transfers and builds run in the background with a progress bar,
+  so nothing freezes.
+* Escape always goes back exactly one level; function keys switch sections;
+  the mouse works everywhere.
+* Every conversation and file shows exactly who can read it.
 
 
-3. LINUX-ONLY PRODUCT
+3. LINUX ONLY
 ----------------------------------------------------------------------
 
-The initial product is intentionally built for Linux distributions such as:
+Stratus is built for Linux distributions such as Ubuntu 22.04 and later,
+Debian 12, Linux Mint and Kali. It uses Linux directly:
 
-* Ubuntu
-* Kali Linux
-* Debian
-* Linux Mint
-* Other compatible Linux distributions
+* systemd user services and cgroups v2 to confine and limit hosted projects
+* /proc for memory and CPU
+* ip and nmcli for networks and Wi-Fi
+* lsblk and findmnt for drives
+* pkexec or sudo and sysctl for the one-time setup step
 
-Windows is not the primary target. A Windows machine may be used to develop or
-copy the repository, but Stratus hosting, discovery, resource control, drive
-selection, and terminal operation are designed for Linux.
-
-Linux is important because Stratus can use system storage information,
-mounted filesystems, process controls, executable permissions, networking
-tools, and systemd resource restrictions in a predictable way.
+The operations side is a Bash toolkit of 12 scripts in strict mode: first-run
+setup, the one-time root step, doctor (40+ health checks, each with its fix),
+monitor, logs, backup, netcheck, service, servers and stop.
 
 
-4. CODE AND DATA MUST REMAIN SEPARATE
+4. CODE AND DATA STAY SEPARATE
 ----------------------------------------------------------------------
 
-The cloned Git repository is the Stratus engine. Server data must never be
-mixed carelessly with the program source.
+The cloned repository is the engine. Everything a server stores lives in a
+StratusData folder on the chosen drive:
 
-Code location example:
+    StratusData/servers/<server-name>/
+      config/        storage identity and settings
+      platform/      stratus.db (metadata and ciphertext)
+      drive/         encrypted file objects
+      deployments/   uploaded projects and their logs
+      app-data/      each project's own saved data
+      logs/          server logs
+      backups/       verified snapshots
 
-    /home/shaurya/Stratus-v2
-
-Selected server storage example:
-
-    /mnt/stratus-hdd/StratusData/servers/my-server
-
-This means Stratus can be updated, replaced, recloned, or repaired without
-deleting the actual server data. It also means the user can keep Stratus's
-large data on an external HDD or SSD while keeping the program on the Linux
-system drive.
-
-Stratus never formats a drive. It only shows meaningful mounted storage
-choices and creates its own organized data folder after the owner confirms a
-selection.
+When the laptop's own disk is chosen, the same layout lives under
+~/.local/share/stratus/servers/. Stratus never formats a drive. It records the
+drive's filesystem UUID so it can tell when the expected drive is missing or a
+different one is mounted in its place. Python environments and portable
+runtimes stay on the Linux system disk, so an exFAT external drive can still
+hold the data.
 
 
-5. STORAGE-SELECTION EXPERIENCE
+5. CREATING A SERVER
 ----------------------------------------------------------------------
 
-The first Host screen detects meaningful mounted drives instead of displaying
-every loop device, Snap image, or tiny system partition.
+The host:
 
-For each useful storage option, the interface should show:
+1. names the server and picks the drive that will hold it;
+2. picks the network (LAN or Wi-Fi; a nearby Wi-Fi network can be joined from
+   the same list);
+3. chooses visibility: public servers announce themselves on the network,
+   private ones are reached with their join code;
+4. chooses access: open, password, host approval, or password and approval;
+5. picks a hosting preset.
 
-* Human-readable label
-* HDD, SSD, removable, virtual, or unknown device type when detectable
-* Filesystem type, such as ext4 or exFAT
-* Total capacity
-* Free capacity
-* Mount location
-* Device name
-* A warning when the filesystem has limitations
+The server then keeps running in the background and appears on My Servers,
+with Start, Stop, Dashboard, Join and Delete. If the laptop loses its network
+for more than a few seconds, the server stops cleanly and tells members why.
 
-The owner chooses the HDD, SSD, or mounted directory where the server's data
-will live. Stratus records the filesystem UUID where possible so that it can
-detect when the expected external drive is missing or the wrong drive is
-mounted at that location.
-
-Python virtual environments and other files that require Linux permissions or
-symbolic links remain on a native Linux filesystem when the selected storage is
-exFAT. Persistent app source, user data, encrypted objects, logs, and server
-records can remain on the external drive.
+The host dashboard has two pages. Server shows the join code, network,
+visibility, access and the laptop's resources and hosting limits. People &
+Projects shows members, join requests, project requests and running projects.
+The host is also a normal member and can open the same workspace as everyone
+else.
 
 
-6. HOSTING A SERVER
+6. HOSTING LIMITS FROM THE LAPTOP
 ----------------------------------------------------------------------
 
-The Host flow asks for:
+Limits are computed from the host's own hardware rather than fixed numbers.
+Free memory is read from /proc/meminfo, a reserve of 0.5 to 2 GB (by laptop
+size) is kept for the host, and the rest is shared by projects. The presets
+give each project a share of total memory:
 
-* Server name
-* Storage location
-* Optional join token
-* Initial hosting policy
+    High    16%      Medium    8%      Low    3%
 
-The join token is like the classroom/server password. Leaving it blank creates
-an open local-network server. Entering a token means joining devices must enter
-the exact token before accessing the dashboard.
-
-Starting a server launches the Stratus control service on the host computer.
-When a graphical Linux terminal is available, Stratus should automatically
-open a second terminal window containing the full Host Dashboard. The original
-process remains responsible for the running server and its lifetime.
-
-The large Host Dashboard should place the main controls into two clear panels.
-
-HOSTING CONTROL PANEL
-
-* Detected CPU thread count
-* Detected RAM
-* Recommended safety preset
-* Hosting preset selector
-* Custom policy editor
-* Enable or disable guest application hosting
-* Start or enter the server workspace
-
-SERVER OVERVIEW PANEL
-
-* Connected devices
-* Deployment approvals
-* All running applications
-* Full server policy
-* Server status
-* Exit dashboard
-
-The host is also a normal member of their server. Starting or entering the
-workspace opens the same member features available to joined clients while
-preserving the host's separate administrative powers.
+CPU works the same way and is shown in cores, with one or two cores kept for
+the host. Low and Medium require the host to approve every project. A project
+that needs a little more than the limit can be allowed with one click; one too
+big for the laptop cannot be approved.
 
 
-7. HARDWARE-AWARE HOSTING POLICIES
+7. JOINING A SERVER
 ----------------------------------------------------------------------
 
-Guest application hosting must never be unlimited by default. Stratus
-detects the host's available CPU threads and RAM and recommends a sensible
-starting policy.
+A member chooses Join. Stratus finds servers in two phases: a broadcast
+question on every network interface and, because hotspots and campus Wi-Fi
+often drop broadcasts, a short scan of the local subnet. Public servers also
+announce themselves every two seconds. A private server is joined with its
+join code.
 
-LOW PRESET
-
-Designed for weak devices, older laptops, battery-sensitive hosting, or a host
-that wants maximum safety. It permits fewer apps and gives each application a
-small CPU, RAM, upload, and persistent-data allowance.
-
-MEDIUM PRESET
-
-The recommended balanced classroom setting for ordinary laptops. It permits a
-small number of apps per device, requires host approval, and places practical
-limits on memory, CPU, uploads, persistent data, and inactivity.
-
-HIGH PRESET
-
-Designed for powerful computers and trusted environments. It permits more apps
-and larger resource allocations. It must still have boundaries and must never
-silently consume the entire host device.
-
-CUSTOM POLICY
-
-Custom starts from a safe baseline. The host can increase or decrease:
-
-* Maximum apps per joined device
-* Maximum deployment upload size
-* Maximum persistent data per application
-* Maximum total guest storage
-* Memory per application
-* CPU percentage per application
-* Allowed runtimes
-* Inactivity timeout
-* Whether approval is required
-* Whether guest hosting is enabled
-
-The interface should explain how a custom value compares with the detected
-hardware. Unsafe values should produce a clear warning. Stratus should never
-pretend that disk capacity equals computing capacity: CPU and RAM limits come
-from the host computer, while storage limits come from the selected drive.
-
-
-8. JOINING A SERVER
-----------------------------------------------------------------------
-
-A client chooses Join a Server. Stratus searches the local network and shows
-nearby running Stratus servers by name and IP address. The user can select a
-discovered server with the keyboard or mouse. Manual IP entry remains available
-when discovery is blocked by a firewall or network configuration.
-
-Stratus immediately validates the join token before opening the main member
-dashboard. An incorrect token produces one useful error and returns the user to
-the join flow. It must not repeatedly open feature menus and fail every time the
-user clicks an option.
-
-The user's Stratus identity is derived from their Linux device and a locally
-generated stable identity. Its visible name resembles:
+Joining sends the device's public keys and, if required, the password. The
+host lets the person in at once or approves the request. There are no email
+accounts: each device has a stable random ID, a device secret and a key pair
+stored locally, and its visible name looks like:
 
     linux-user@computer-hostname
 
-There is no ordinary email/password account-registration flow. The device has a
-stable random ID, device secret, and encryption key pair stored locally. The
-server sees the public identity required for membership and encryption, but the
-private encryption key never leaves the client device.
+The private key never leaves the device.
 
 
-9. MAIN MEMBER DASHBOARD
+8. THE MEMBER WORKSPACE
 ----------------------------------------------------------------------
 
-After joining, the full-screen member workspace displays a large Stratus
-title and two organized panels.
+The workspace has five sections:
 
-COMMUNICATE AND SHARE
-
-1. Encrypted Chat
-2. Encrypted Drive
-3. Server Members
-
-APPLICATION CLOUD
-
-1. Hosted Applications
-2. Deploy an Application
-3. My Hosted Apps
-4. Disconnect
-
-Hosted Applications means all applications available through the selected
-Stratus server, including built-in applications and permitted guest apps.
-
-My Hosted Apps means the applications uploaded by the current device. It allows
-the owner of those deployments to see their state, address, port, logs, resource
-use, and controls such as start, stop, and restart.
-
-Server Members shows the devices currently registered or connected, using their
-Linux device names rather than requiring Stratus social accounts.
+* Chats — General, group chats and one-to-one chats, with instant delivery,
+  unread counts and encrypted attachments.
+* Drive — My drive, Everyone on this server, and a space for each friend and
+  each group. A file is shared only with the friends and groups chosen for it.
+* Apps — the projects running on the server, each with its own link, and the
+  member's own project requests.
+* Friends — add a friend from the server's members; they must accept. Friends
+  can message each other, send files only the two can open, and form groups.
+* Members — everyone on the server.
 
 
-10. PERSISTENT ENCRYPTED CHAT
+9. END-TO-END ENCRYPTION
 ----------------------------------------------------------------------
 
-Chat must be a real continuous terminal conversation experience.
+Messages and files are encrypted on the sender's device:
 
-The Chat screen contains:
+1. A new random 256-bit content key is created for each message or file.
+2. The content is encrypted once with AES-256-GCM.
+3. The content key is wrapped separately for every reader, using an ephemeral
+   P-256 ECDH agreement with the reader's public key and HKDF-SHA256.
+4. The conversation or file identifier is bound in as authenticated data, so
+   ciphertext cannot be moved to another conversation.
+5. The host stores the ciphertext and the wrapped keys and can open neither.
 
-* Conversation sidebar
-* General Chat
-* Direct Messages
-* Group Chats
-* Create Group
-* Conversation title
-* Scrollable message history
-* Sender name and timestamp
-* Persistent composer at the bottom
-* Send button
-* Visible shortcut help
+Messages, file contents and file names are stored only as ciphertext. An
+automated test writes a marker into messages and files and then reads the
+server's raw database and stored files byte by byte; the marker never appears.
 
-When General Chat is opened, it stays open. The user types a message and presses
-Enter. The message appears in the history, the composer clears, and focus
-returns to the composer. The interface does not throw the user back to the Chat
-menu. It polls efficiently for new messages so messages from other devices
-appear automatically.
-
-Escape returns to the previous screen. Ctrl+N can begin a new direct message.
-Mouse clicks can select conversations and buttons.
-
-DIRECT MESSAGES
-
-The user selects another connected device by its visible Linux name. Stratus
-opens a private conversation encrypted for exactly those two devices.
-
-GROUP CHAT
-
-The user opens an existing group or creates a new one. The group-creation modal
-accepts a name and provides a keyboard/mouse multi-selection list of server
-members. Group messages are encrypted only for group members.
-
-GENERAL CHAT
-
-General is visible to current authorized server members. Messages are still
-encrypted before reaching the host's database.
-
-CHAT ATTACHMENTS
-
-Inside a conversation, the user can enter:
-
-    /file /home/user/Documents/example.pdf
-
-Stratus encrypts the file for the same conversation members, places it into
-Encrypted Drive, and sends an encrypted attachment reference in Chat.
+The host can still see metadata: who is in a conversation, when messages were
+sent and how large they are. Messages are not yet signed and there is no
+forward secrecy; both are listed as future work.
 
 
-11. ENCRYPTED DRIVE
+10. HOSTING MEMBERS' PROJECTS
 ----------------------------------------------------------------------
 
-Encrypted Drive is both private storage and a secure sharing space.
+A member sends a project folder or ZIP from Apps. Stratus reads the files and
+works out how to run it, so no configuration file is needed:
 
-It supports:
+* Static websites (HTML, CSS, JavaScript), including sites built with
+  npm run build
+* Python, including Flask, FastAPI and Django
+* Node.js, including Express
+* Java (compiled with javac and run with java)
+* SQLite databases created from the project's SQL files
 
-* Private files belonging only to the current device
-* Public files shared with server members
-* Direct file sharing with one selected person
-* Group file spaces
-* Encrypted logical folder names
-* Upload
-* Download
-* Rename
-* Search
-* Delete
-* Refresh
+Languages Stratus does not run (Go, Rust, C/C++, PHP, Ruby, .NET) are refused
+at once with the reason. While the host is reviewing the request, the packages
+the project needs are downloaded from requirements.txt, its imports or
+package.json, and a missing Node.js or JDK is fetched as a portable build.
 
-The terminal screen provides a file table containing the decrypted filename for
-authorized users, owner, scope, and object ID. A file can be dragged from the
-Linux file manager into the terminal path field. Terminal drag and drop normally
-pastes the local path; Stratus reads that path after the user chooses the
-destination.
+The host sees who sent it, what was detected, the memory estimate against the
+limit, and which files touch the network, start other programs or reach outside
+the project. This is an informed review, not a virus scan.
 
-The screen remains open after operations and refreshes its table. Errors appear
-as notifications without returning to the dashboard.
+An approved project moves through Queued, Building, Starting and Health check
+to Running. The member receives a link that is known to answer, or one plain
+sentence explaining what failed (for example a syntax error with its file and
+line), with the log details below it.
 
 
-12. END-TO-END ENCRYPTION MODEL
+11. SANDBOXING
 ----------------------------------------------------------------------
 
-Terminal Chat messages and terminal Drive objects are encrypted on the sending
-device and decrypted on authorized receiving devices.
+Every project, including its build step, runs as a transient systemd user
+service:
 
-For each message or file:
+* ProtectHome=tmpfs — the host's documents and keys disappear
+* ProtectSystem=strict — the rest of the filesystem is read-only
+* ProtectProc=invisible — other processes are not visible
+* writes allowed only to the project's own folders
+* PrivateTmp, PrivateDevices, NoNewPrivileges, a system-call filter and
+  restricted address families
+* memory and CPU limits enforced by the kernel through cgroups v2
 
-1. The client creates a random content-encryption key.
-2. Content is encrypted using authenticated ChaCha20-Poly1305 encryption.
-3. The content key is wrapped separately for each authorized recipient using
-   X25519 key agreement and HKDF.
-4. The server receives encrypted content and recipient envelopes.
-5. The server verifies that envelope membership matches the conversation or
-   sharing scope.
-6. Only a device possessing an authorized private key can decrypt the content.
-
-The host can still see operational metadata such as device IDs, timestamps,
-encrypted-object sizes, application information, and connection activity. The
-host can delete, block, withhold, or corrupt stored ciphertext. End-to-end
-encryption protects content confidentiality; it does not make the host incapable
-of disrupting the service.
-
-This system is an envelope-encryption MVP. It is not yet the Signal Double
-Ratchet or Messaging Layer Security, so it does not claim the full forward
-secrecy and post-compromise properties of those mature protocols.
-
-The built-in browser demonstration apps are not currently equivalent to the
-terminal E2EE clients. Sensitive communication should use the terminal features
-until a separately verified browser security design exists.
+No Docker or containers are needed. Before relying on the box, Stratus checks
+that it really works by confirming a file outside the project is hidden. On
+Ubuntu 23.10 and later AppArmor can block the full box; the project then still
+runs with its memory and CPU limits, and the host is told the one-line fix,
+which the one-time setup applies.
 
 
-13. BUILT-IN APPLICATIONS
+12. RANGE AND SCALE
 ----------------------------------------------------------------------
 
-Every new Stratus server installs two built-in applications:
-
-* Stratus Chat
-* Stratus Drive
-
-They demonstrate that the Stratus application-hosting layer works and provide
-optional browser access. The terminal Chat and Drive experience is the primary
-secure local-network experience.
-
-Built-in apps appear in the server's application list just like running apps,
-but they are owned by the Stratus system rather than by a guest device.
+Stratus has no radio range of its own. Its reach is that of the Wi-Fi access
+point, Ethernet network or hotspot in use, and capacity depends on the access
+point, the host's CPU and RAM, and how many transfers and projects are running.
+Stratus reports reachability and load rather than promising a distance.
 
 
-14. HOSTING USER APPLICATIONS
+13. SCOPE AND FUTURE WORK
 ----------------------------------------------------------------------
 
-When guest hosting is enabled, a joined member can deploy an application from
-the terminal dashboard.
+The scope is one host on one local network, for people who already trust each
+other with a shared computer. Exposure to the public internet and links between
+several hosts are outside the scope.
 
-The deployment window accepts a local project-folder path. The user can paste
-the path or drag the folder into the terminal. The project must contain a
-stratus.yaml manifest describing its name, runtime, start command, and
-optional auto-start behavior.
+Future work:
 
-Initial supported runtimes:
-
-* Static web applications
-* Python applications
-
-Stratus safely bundles and uploads the project, checks archive paths, checks
-the runtime, enforces the host policy, assigns a port, creates the application's
-persistent-data area, prepares its runtime, and either deploys it or places it
-into the host's approval queue.
-
-The host sees who submitted the app, its name, runtime, and upload size. The host
-can approve or deny it. When approved, the application becomes visible under
-Hosted Applications with a LAN address such as:
-
-    http://192.168.1.2:8002
-
-Application source must be visible to the host because the host computer must
-execute it. Guest app source is not protected by terminal Chat/Drive E2EE.
+* digital signatures on messages, so the sender is proven even if the host is
+  compromised
+* forward secrecy, so a stolen device key cannot open older messages
+* connecting several Stratus hosts across networks
+* a mobile companion application
 
 
-15. APPLICATION STORAGE STRUCTURE
+14. CURRENT STATUS
 ----------------------------------------------------------------------
 
-Each server has a predictable, inspectable structure similar to:
-
-    StratusData/
-      servers/
-        <server-slug>/
-          config/
-          platform/
-          users/
-            <device-id>/
-              profile/
-              drive/
-              received/
-              exports/
-              deployments/
-          chat/
-          drive/
-          deployments/
-            <deployment-id>/
-              source/
-              build.log
-              runtime.log
-          app-data/
-            <deployment-id>/
-          uploads/
-          logs/
-          backups/
-
-Logical user ownership is represented by stable device IDs so duplicate laptop
-names do not overwrite one another. Human-readable device names remain visible
-in the interface.
-
-Each hosted application gets its own source directory and persistent-data
-directory. Applications can create their own user-level structures within their
-assigned data space, but one application must not write into another
-application's space.
-
-
-16. SPEED AND RESPONSIVENESS
-----------------------------------------------------------------------
-
-Stratus should feel extremely fast even on an ordinary classroom laptop.
-The design achieves this through:
-
-* Local-network communication rather than internet round trips
-* Small framed requests instead of full page reloads
-* Persistent terminal screens instead of restarting menus
-* Incremental Chat polling that requests only messages newer than the last ID
-* Lightweight SQLite metadata storage
-* Background application processes
-* Reused device identities and encryption keys
-* Small targeted UI updates
-* Separate persistent data and regenerable runtime files
-* Clear upload and resource limits
-
-Future performance work should include event-driven push updates, connection
-reuse, background transfer workers, resumable large-file uploads, paginated
-history, lazy loading, and application health monitoring. The interface should
-remain interactive while encryption, compression, installation, or deployment
-work happens in the background.
-
-
-17. CLASSROOM AND LOCAL-NETWORK RANGE
-----------------------------------------------------------------------
-
-Stratus does not assign a physical radio range. Its practical range is the
-range and topology of the Wi-Fi router, access point, Ethernet network, or local
-hotspot being used.
-
-In a lecture hall, the goal is for approximately 200 students on the same LAN to
-discover and join the host. Actual capacity depends on:
-
-* Access-point quality
-* Signal strength and interference
-* Whether client isolation is enabled
-* Host CPU and RAM
-* Host network adapter
-* Number and size of file transfers
-* Number and complexity of hosted applications
-
-A distance such as 50–70 metres is a property of the networking equipment and
-building, not a number Stratus can guarantee in software. Stratus should
-report network reachability and server load rather than promise a false physical
-distance.
-
-
-18. SECURITY AND SAFETY BOUNDARIES
-----------------------------------------------------------------------
-
-Stratus is currently a trusted classroom/LAN platform, not a production
-multi-tenant cloud for arbitrary hostile code.
-
-Important protections include:
-
-* Join-token verification
-* Stable per-device identities
-* Public-key pinning and changed-key warnings
-* End-to-end encrypted terminal content
-* Guest hosting disabled unless the owner enables it
-* Optional mandatory deployment approval
-* Per-device application count
-* Upload and data quotas
-* Allowed-runtime checks
-* Safe archive extraction
-* Non-root application processes
-* CPU and RAM limits through systemd when available
-* Isolated application directories
-* External-drive identity validation
-
-Future production-grade arbitrary-code hosting requires stronger isolation such
-as rootless containers, namespaces, seccomp, cgroups, read-only filesystems,
-network policies, vulnerability scanning, audit logs, rate limits, backups,
-signed releases, and a carefully designed update process.
-
-
-19. TERMINAL NAVIGATION STANDARD
-----------------------------------------------------------------------
-
-The interface should consistently teach and support:
-
-    Arrow keys       Move selection
-    Tab / Shift+Tab  Change focused control
-    Enter            Open, submit, or send
-    Space            Toggle selected member/option
-    Escape           Go back one screen
-    Ctrl+N           Start a new direct Chat
-    R                Refresh where appropriate
-    Q                 Exit a host dashboard when safe
-    Mouse click      Select buttons, rows, and menu items
-    Mouse wheel      Scroll histories and tables
-
-Commands must remain visible in the footer or contextual help. A user should not
-need to memorize hidden controls.
-
-
-20. CURRENT IMPLEMENTATION STATUS
-----------------------------------------------------------------------
-
-The current Stratus v2 implementation includes:
-
-* Linux first-run Host/Join workflow
-* Meaningful mounted-storage selection
-* External HDD/SSD server-data support
-* Separate code and server data
-* LAN discovery and manual IP fallback
-* Join-token validation before dashboard entry
-* Persistent device identities
-* Terminal end-to-end encryption
-* General, direct, and group Chat foundations
-* Persistent full-screen Chat with automatic updates
-* Encrypted Chat attachments
-* Encrypted Drive upload, listing, download, and deletion foundations
-* Static and Python application deployment
-* Deployment policies and approvals
-* Low, Medium, High, and Custom hosting controls
-* Hardware-aware preset recommendation
-* Built-in Chat and Drive applications
-* Large two-panel Host and Member terminal dashboards
-* Keyboard and mouse navigation
-* Separate terminal host dashboard launch on supported Linux desktops
-
-Automated tests verify encryption behavior, fingerprints, private-key handling,
-policy defaults, manifest validation, encrypted Chat/Drive server round trips,
-and successful mounting of both the Host and Client terminal interfaces.
-
-
-21. FINAL PRODUCT VISION
-----------------------------------------------------------------------
-
-The final Stratus should let someone clone one Linux project, run one command,
-choose a drive, name a server, and instantly create a private local cloud.
-
-People nearby should be able to discover it, identify themselves through their
-own Linux devices, join with a token, chat continuously, exchange encrypted
-files, use built-in tools, open hosted web applications, and submit their own
-projects when the owner allows it.
-
-The host remains in control of storage, CPU, RAM, app limits, approvals, and
-membership. Private terminal Chat and Drive content remains encrypted for its
-intended devices. GitHub distributes the engine, while each server remains
-independent and keeps its own data locally.
-
-Most importantly, Stratus should feel fast, alive, understandable, and
-powerful: a complete local cloud platform operating from a beautiful Linux
-terminal rather than a confusing pile of commands.
-
+Running ./stratus.sh once gives a working private cloud with encrypted chat,
+groups, friends, an encrypted drive and safe project hosting. The suite of 420
+automated tests in 24 files covers encryption, access rules, discovery, the
+screens, the shell scripts and the hosting pipeline; a fresh full run on Ubuntu
+passes 419 with 1 skipped for a stated reason. The team also tested it together
+on three laptops on one network, and as a brand-new Ubuntu user with no prior
+setup.

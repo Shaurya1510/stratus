@@ -57,4 +57,4 @@ curses/plain menus in `core/interface/terminal.py` still provide every feature.
 
 ## Hosted apps
 
-Static, Python and Node.js projects require `stratus.yaml`. Guest uploads pass policy, quota, runtime, archive-safety, port, and optional approval checks. Applications run as non-root processes; `systemd-run --user` applies CPU/RAM properties when available.
+`core/system/detect.py` reads an uploaded folder or ZIP and works out how to run it: static sites, Python (Flask, FastAPI, Django), Node.js (Express), Java and SQLite. No configuration file is needed; a `stratus.yaml` in the project is still honoured if present. Unsupported languages are refused at once. Packages are prefetched while the host reviews the request, and a missing Node.js or JDK is downloaded as a portable build. Uploads pass policy, quota, archive-safety, port and approval checks. Builds and running projects are transient `systemd-run --user` services with ProtectHome, a read-only system, hidden processes and cgroup CPU/RAM limits; the sandbox is tested before use and falls back to limits only, with a clear message, when AppArmor blocks it.

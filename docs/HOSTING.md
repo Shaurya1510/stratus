@@ -1,104 +1,101 @@
-# Hosting an application on Stratus
+# Hosting a project on Stratus
 
-## The contract
+## Sending a project
 
-Stratus does not need to understand your project. It needs three things from
-you, and gives you three things back.
+In the workspace, open **Apps** and send a project folder or a `.zip`. You do
+not need to write any configuration file: Stratus reads the files and works out
+how to run the project.
 
-You provide a `stratus.yaml` in the top folder of your project:
+| Project | How Stratus recognises it |
+|---|---|
+| Static website | `index.html` (also under `public/` or `dist/`) |
+| Built site | `package.json` with a `build` script; the output is served as a static site |
+| Python | `app.py`, `main.py` or a file with `if __name__ == "__main__"`; Flask, FastAPI and Django are recognised from the imports |
+| Node.js | `package.json` with a `start` script or a main file; Express is recognised |
+| Java | a class with a `main` method, also inside a `src/` tree; compiled with `javac`, run with `java` |
+| SQLite | `.sql` files become a SQLite database in the project's data folder |
 
-```yaml
-name: my-application       # shown in the applications list
-runtime: static | python | node
-start: node server.js      # the one command that starts your app
-build: npm run build       # optional, run once at deploy time
-auto_start: true           # optional, start again when the server restarts
-```
+A project wrapped in one extra folder is handled. If your project already has a
+`stratus.yaml`, it is honoured as written.
 
-Stratus gives your application:
+Languages Stratus does not run — Go, Rust, C/C++, PHP, Ruby and .NET — are
+refused at once, with the reason, before the host ever sees the request.
+
+## Dependencies
+
+While the host is reviewing your request, Stratus downloads what the project
+needs: Python packages from `requirements.txt` or from the imports in the code,
+and Node packages from `package.json`. If the project needs Node.js or Java and
+the host laptop has neither, a portable Node.js or JDK is downloaded
+automatically. Projects with no dependencies build fully offline.
+
+## What your project gets
 
 | Variable | Meaning |
 |---|---|
-| `$PORT` | The port you must listen on. Never hard-code a port. |
+| `$PORT` | The port to listen on. Never hard-code a port. |
 | `$STRATUS_DATA_DIR` | A writable folder that survives restarts and redeploys. |
 | `$HOME` | Set to your data directory, so tools that write to `~` stay inside it. |
 
-**Your application works if it is one process, listening on `$PORT`, speaking
-HTTP.** Once it starts, it appears in Hosted Applications with an address like
+**Your project works if it is one process, listening on `$PORT`, speaking
+HTTP.** When it is running, it appears in **Apps** with an address like
 `http://192.168.1.7:8002` that anyone on the network can open.
-
-## What each runtime does
-
-**static** — files served as they are. Build your React or Vue project first and
-upload the output folder with a `start` line that serves it.
-
-**python** — if `requirements.txt` exists, Stratus builds a virtual
-environment and installs it. Then it runs your `start` command. Flask, FastAPI
-and Django all work.
-
-**node** — if `package.json` exists, Stratus runs `npm ci` (or `npm install`
-when there is no lock file), then your optional `build` command, then `start`.
-The host must have Node installed; if it does not, the deployment fails with a
-message saying so.
 
 ## Full-stack projects
 
-A "full-stack project" is usually two things: a frontend and an API. There are
-two honest ways to host one here.
-
-**One process.** Have your backend serve the built frontend. A Flask app that
-serves `dist/` or a Next.js app in production mode is a single process on a
-single port, and deploys as one application.
-
-**Two deployments.** Upload the built frontend as a `static` app and the API as
-a `python` or `node` app. They get separate addresses and separate ports. Your
-frontend calls the API at its LAN address.
+Have the backend serve the built frontend: a Flask or Express app that serves
+`dist/` is a single process on a single port and is hosted as one project. If
+you prefer, send the built frontend and the API as two projects; they get
+separate addresses.
 
 ## What is not supported
 
-- **Separate database services.** There is no way to declare Postgres, MySQL or
-  Redis. Use SQLite inside `$STRATUS_DATA_DIR`, which is what the built-in
-  Chat and Drive applications do.
-- **More than one process per deployment.** No worker plus web split, no
-  supervisor. Deploy them as two applications if you need both.
+- **Separate database services** such as Postgres, MySQL or Redis. Use SQLite
+  inside `$STRATUS_DATA_DIR`.
+- **More than one process per project.** Send a worker and a web server as two
+  projects.
 - **Anything that must bind a fixed port.** The port is assigned to you.
 - **Anything needing root**, systemd units of its own, or Docker.
 
-## What the host sees, and what confines you
+## Approval and limits
 
-Your source code is visible to the host. It must be: the host's computer runs
-it. Terminal Chat and Drive encryption does not cover uploaded application
-source.
+The host sees who sent the project, what was detected, its estimated memory
+against the per-project limit, and which files touch the network, start other
+programs or reach outside the project. That is an informed review, not a virus
+scan. With the Low and Medium presets every project waits for approval.
 
-Guest applications are started as confined systemd user services. Inside one,
-your application can see its own source folder, its own data folder, and its
-runtime — the rest of the filesystem is read-only and the host's home directory
-is replaced with an empty one. It gets the CPU, memory and process limits from
-the hosting policy, and cannot reach the platform database.
+Limits come from the host laptop: memory per project is 16% (High), 8% (Medium)
+or 3% (Low) of total RAM, after a reserve of 0.5–2 GB is kept for the host, and
+CPU is limited in cores. A project that needs a little more can be allowed with
+one click; one too big for the laptop cannot be approved. Uploads are capped
+both as an archive and once unpacked, so a small archive cannot expand to fill
+the drive.
 
-If the host machine cannot run confined services — a bare SSH session with no
-user manager, for example — the deployment is **refused** rather than run with
-your full file access. The error explains how to enable it:
+## What confines your project
+
+Your source code is visible to the host, because the host's computer runs it.
+Chat and Drive encryption does not cover uploaded project source.
+
+The build step and the running project are transient systemd user services.
+Inside one, your project sees its own source folder, its own data folder and its
+runtime; the rest of the filesystem is read-only, the host's home folder is
+replaced by an empty one, other processes are invisible, and cgroups enforce the
+memory and CPU limits. It cannot reach the platform database.
+
+Before using the box, Stratus checks that it really works. On Ubuntu 23.10 and
+later, AppArmor can block it; the project then still runs with its memory and
+CPU limits, its log and the dashboard say so, and the one-time setup
+(`./stratus.sh setup`) applies the fix. If the host laptop cannot run user
+services at all, enable them with:
 
 ```bash
 sudo loginctl enable-linger $USER
 ```
 
-A host who understands the risk can allow unconfined guest applications by
-setting `require_confinement` to 0 in the hosting policy. It defaults to on,
-because running someone else's code with access to your SSH keys and your
-Stratus device key should be a decision, not an accident.
+## Results
 
-Uploads are also capped on the way in. The upload limit covers the compressed
-archive; a separate limit covers what it becomes once unpacked, so a few
-megabytes of gzip cannot expand into gigabytes and fill the drive. Guests get
-the persistent-data allowance from the hosting policy.
-
-## Approval
-
-When the host requires approval, uploads wait in a queue. The host can open
-**Review…** to see the file tree, the size, your `requirements.txt` or
-`package.json`, and a list of files that touch the network, start other
-programs, or reach outside the project. That is not virus scanning and does not
-claim to be — fresh malicious code matches no signature. It exists so approval
-is an informed decision rather than a guess.
+An approved project moves through Queued, Building, Starting and Health check
+to Running. Stratus waits until the project opens its port and its home page
+answers without a server error, so you only ever receive a link that works.
+If something fails, you get one plain sentence first — for example a syntax
+error with its file and line — and the log details below it.

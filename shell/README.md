@@ -1,6 +1,6 @@
 # `shell/` — the operations layer
 
-2,347 lines of Bash. This is how Stratus is installed, diagnosed, monitored,
+2,805 lines of Bash. This is how Stratus is installed, diagnosed, monitored,
 maintained and kept running. The Python platform is the application; these
 scripts are how a person actually operates it.
 
@@ -10,15 +10,16 @@ the design decisions behind them.
 | File | Lines | What it does |
 |---|---|---|
 | `lib/common.sh` | 278 | Shared functions. Sourced by every other script, never run directly. |
-| `install.sh` | 249 | Check the OS, verify and install dependencies, build the Python environment, set permissions. |
-| `doctor.sh` | 298 | Twelve groups of health checks. Run this first when something is wrong. |
+| `install.sh` | 402 | Check the OS, verify and install dependencies, build the Python environment, set permissions. |
+| `doctor.sh` | 341 | Twelve groups of health checks. Run this first when something is wrong. |
 | `monitor.sh` | 239 | Read CPU and memory from `/proc`, check ports, restart dead applications. |
 | `logs.sh` | 279 | Rotate, compress, prune and analyse logs. |
 | `backup.sh` | 262 | Create, list, verify and restore backups with retention. |
-| `netcheck.sh` | 220 | Diagnose the network, open firewall ports, scan for servers. |
-| `service.sh` | 233 | Generate systemd units so Stratus starts at boot. |
-| `servers.sh` | 241 | List the servers on this machine, scan a drive for others, remove one from the list, or delete one and all of its data. |
-| `stop.sh` | 210 | Stop the running server and every application it hosts, and clear a stale record left by a crash or a closed terminal. |
+| `netcheck.sh` | 225 | Diagnose the network, open firewall ports, scan for servers. |
+| `service.sh` | 249 | Generate systemd units so Stratus starts at boot. |
+| `servers.sh` | 243 | List the servers on this machine, scan a drive for others, remove one from the list, or delete one and all of its data. |
+| `system-setup.sh` | 62 | The only step that needs root, run once: missing packages, the AppArmor user-namespace switch, and linger so services keep running. |
+| `stop.sh` | 225 | Stop the running server and every application it hosts, and clear a stale record left by a crash or a closed terminal. |
 
 ## Conventions
 

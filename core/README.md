@@ -1,6 +1,6 @@
 # `core/` — the platform
 
-3,968 lines of Python, split into four subpackages plus two entry points.
+11,053 lines of Python, split into four subpackages plus two entry points.
 `docs/GUIDE.md` section 4 explains each file in detail.
 
 | Path | What lives there |
@@ -33,6 +33,6 @@ python -m core.interface.terminal
 ## The one rule
 
 Any code that decides **who may read what** belongs in
-`platform/platform_api.py` and nowhere else. The control server and both
-websites all call those functions. Duplicating a membership check is how two
+`platform/platform_api.py` and nowhere else. The control server and the
+terminal client all go through those functions. Duplicating a membership check is how two
 code paths quietly come to disagree about who can see a private message.

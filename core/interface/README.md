@@ -4,7 +4,7 @@ Owner: **Vansh Negi**
 
 | File | What it does |
 |---|---|
-| `app.py` | Every screen, built with Textual. 1,759 lines. |
+| `app.py` | Every screen, built with Textual. 4,125 lines. |
 | `terminal.py` | Entry point for joining a server. |
 | `admin.py` | Entry point for the host dashboard. |
 | `setup.py` | First-run: host or join, drive picker, server creation. |
