@@ -223,7 +223,9 @@ def start_in_background(root: Path, name: str, server_root: Path, token: str, po
             session.close()
     else:
         raise RuntimeError(f"The server did not answer within a minute. Its log: {log_path}")
-    return f"{name} is running. Use Workspace to join it, or Dashboard to manage it."
+    from core.server import firewall_warning
+    warning = firewall_warning(port, 5051)
+    return f"{name} is running. Use Workspace to join it, or Dashboard to manage it." + (f"\n{warning}" if warning else "")
 
 
 def create_server(root: Path, name: str, selection: dict, token: str, preset: str, port: int = 5050,

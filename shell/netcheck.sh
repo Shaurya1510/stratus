@@ -94,16 +94,33 @@ fi
 # =============================================================================
 section "Firewall"
 
-if have ufw; then
-    status="$(ufw status 2>/dev/null | awk 'NR == 1 { print $2 }' || echo unknown)"
+# `ufw status` needs root. Run as a normal user it prints only an error, which
+# used to be read as "inactive" while the firewall silently dropped every join.
+ufw_status() {
+    if [[ $EUID -eq 0 ]]; then ufw status 2>/dev/null
+    elif (( FIX )); then sudo ufw status 2>/dev/null
+    else sudo -n ufw status 2>/dev/null
+    fi
+}
+
+if have ufw || [[ -f /etc/ufw/ufw.conf ]]; then
+    ufw_report="$(ufw_status || true)"
+    status="$(awk 'NR == 1 { print $2 }' <<<"$ufw_report")"
+    if [[ -z "$status" ]] && grep -qiE '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; then
+        status="active"; ufw_report=""
+    fi
     if [[ "$status" != "active" ]]; then
         ok "ufw is inactive — nothing is being blocked"
+    elif [[ -z "$ufw_report" ]] && (( ! FIX )); then
+        fail "ufw is on and drops incoming connections by default; its rules need sudo to read"
+        note "Members' joins time out unless TCP $CONTROL_PORT and UDP $DISCOVERY_PORT are allowed."
+        note "Run './stratus.sh netcheck --fix' to check and open them."
     else
         info "ufw is active; checking the ports Stratus needs"
         allowed_tcp=0
         allowed_udp=0
-        ufw status 2>/dev/null | grep -q "$CONTROL_PORT/tcp" && allowed_tcp=1
-        ufw status 2>/dev/null | grep -q "$DISCOVERY_PORT/udp" && allowed_udp=1
+        grep -q "$CONTROL_PORT/tcp" <<<"$ufw_report" && allowed_tcp=1
+        grep -q "$DISCOVERY_PORT/udp" <<<"$ufw_report" && allowed_udp=1
 
         (( allowed_tcp )) && ok "TCP $CONTROL_PORT allowed" || fail "TCP $CONTROL_PORT is blocked"
         (( allowed_udp )) && ok "UDP $DISCOVERY_PORT allowed" || fail "UDP $DISCOVERY_PORT is blocked"
@@ -117,6 +134,8 @@ if have ufw; then
             for subnet in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12; do
                 sudo ufw allow from "$subnet" to any port "$CONTROL_PORT" proto tcp >/dev/null 2>&1 || true
                 sudo ufw allow from "$subnet" to any port "$DISCOVERY_PORT" proto udp >/dev/null 2>&1 || true
+                # Projects members run are opened on ports 8000-8999.
+                sudo ufw allow from "$subnet" to any port 8000:8999 proto tcp >/dev/null 2>&1 || true
             done
             ok "Opened TCP $CONTROL_PORT and UDP $DISCOVERY_PORT for private networks only"
         elif (( ! allowed_tcp )) || (( ! allowed_udp )); then

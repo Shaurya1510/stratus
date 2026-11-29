@@ -732,9 +732,11 @@ class FriendsAndDriveScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("Shared with me", labels)
             self.assertIn("Bob", labels)
             self.assertNotIn("Carol", labels)          # not a friend yet
-            from textual.widgets import Select
-            options = [value for _, value in drive.query_one("#drive-scope", Select)._options if value is not Select.BLANK]
-            self.assertEqual(options, ["private", "public", "shared"])
+            # No destination menu: the place open on the left is where an upload goes.
+            from textual.widgets import Select, Static
+            self.assertFalse(drive.query("#drive-scope"))
+            self.assertFalse(drive.query(Select))
+            self.assertIn("Uploading to: My drive", str(drive.query_one("#drive-target", Static).render()))
             self.assertIsNotNone(drive.query_one("#browse-file", Button))
 
     async def test_the_send_screen_takes_a_zip_and_has_browse_buttons(self):
@@ -801,7 +803,7 @@ class DriveSpacesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([view["label"] for view in drive.views if view["kind"] in {"friend", "group"}], ["Lab Team"])
 
     async def test_a_file_uploaded_in_a_friends_space_is_for_that_friend(self):
-        from textual.widgets import Select
+        from textual.widgets import Static
         client = self.client()
         source = Path(self.temp.name) / "notes.txt"; source.write_text("lecture notes", encoding="utf-8")
         app = ClientTUI(client)
@@ -810,8 +812,8 @@ class DriveSpacesTests(unittest.IsolatedAsyncioTestCase):
             drive = app.screen.query_one(DrivePane)
             self.assertTrue(await settle(pilot, lambda: any(view["kind"] == "friend" for view in drive.views)))
             drive.view = next(view for view in drive.views if view["kind"] == "friend")
-            drive.update_scope_choices(); await pilot.pause()
-            self.assertEqual(drive.query_one("#drive-scope", Select).value, "space")
+            drive.update_target_label(); await pilot.pause()
+            self.assertIn("Uploading to: @ Bob", str(drive.query_one("#drive-target", Static).render()))
             drive.query_one("#file-path", Input).value = str(source)
             drive.upload()
             self.assertTrue(await settle(pilot, lambda: any(action == "drive_upload" for action, _ in client.sent), attempts=120))

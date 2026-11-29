@@ -62,16 +62,24 @@ class ControlHandler(socketserver.BaseRequestHandler):
         # a server limited to one Wi-Fi network refuses every other network,
         # whatever the stored policy says.
         visible = getattr(self.server, "visible_networks", None)
-        if visible and not address_allowed(self.client_address[0], visible): return False
-        if not self.arrived_on_chosen_interface(): return False
+        if visible and not address_allowed(self.client_address[0], visible):
+            return self.refused("it is not on the server's network")
+        if not self.arrived_on_chosen_interface():
+            return self.refused("it did not arrive on the server's interface")
         try:
             configured = self.server.manager.database.get_policy().get("allowed_networks") or []
             if not configured: return True
-            return address_allowed(self.client_address[0], parse_networks(configured))
+            if address_allowed(self.client_address[0], parse_networks(configured)): return True
+            return self.refused("the host's allowed networks do not include it")
         except Exception:
             # A broken restriction must not brick the server; fail open and let
             # the token remain the barrier.
             return True
+
+    def refused(self, reason: str) -> bool:
+        """Log a refused connection (the client is told too), and return False."""
+        print(f"Refused a connection from {self.client_address[0]}: {reason}", flush=True)
+        return False
 
     def arrived_on_chosen_interface(self) -> bool:
         """A server the host put on one interface takes connections from that interface alone.
@@ -456,7 +464,12 @@ class ControlHandler(socketserver.BaseRequestHandler):
         # (by its Wi-Fi address) is still the host, and still sees the project
         # requests waiting for them. Nothing outside can send from these.
         own = set(getattr(self.server, "own_addresses", ()) or ())
-        if address not in {"127.0.0.1", "::1"} and address not in own: return False
+        # A connection whose two ends share one address never left this
+        # machine, whatever the list of addresses taken at start-up says (an
+        # address can change, or be added, while the server runs).
+        try: local = str(self.request.getsockname()[0]).removeprefix("::ffff:")
+        except (OSError, AttributeError, IndexError): local = ""
+        if address not in {"127.0.0.1", "::1"} and address not in own and address != local: return False
         expected = getattr(self.server, "admin_device", "") or ""
         # An older server started without an admin device keeps the previous
         # behaviour rather than locking its owner out of their own host.
@@ -931,6 +944,34 @@ def retire_builtins(manager: DeploymentManager) -> None:
                 print(f"Could not remove {item['name']}: {exc}", flush=True)
 
 
+def firewall_warning(port: int, discovery_port: int, conf: Path = Path("/etc/ufw/ufw.conf"),
+                     defaults: Path = Path("/etc/default/ufw")) -> str:
+    """A warning when ufw is on and drops what it is not told to let in.
+
+    ufw silently drops a member's connection, so their Join screen waits and
+    then says the connection timed out, with nothing in this server's log. Its
+    rules cannot be read without root, so this only says when the firewall is
+    on with a dropping default, and how to let Stratus through.
+    """
+    try:
+        enabled = any(line.strip().upper() == "ENABLED=YES" for line in conf.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return ""
+    if not enabled: return ""
+    policy = "DROP"
+    try:
+        for line in defaults.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("DEFAULT_INPUT_POLICY="):
+                policy = line.split("=", 1)[1].strip().strip('"').upper()
+    except OSError:
+        pass
+    if policy == "ACCEPT": return ""
+    return (f"Firewall: ufw is on and blocks incoming connections by default. Unless it allows them, other "
+            f"devices cannot join (their join times out) or find this server. Allow them with: "
+            f"sudo ufw allow {port}/tcp && sudo ufw allow {discovery_port}/udp && sudo ufw allow 8000:8999/tcp  "
+            f"(the last is for the projects it runs; or ./stratus.sh netcheck --fix)")
+
+
 def monitor_deployments(manager: DeploymentManager, stop: threading.Event) -> None:
     while not stop.wait(30):
         try: manager.monitor_once()
@@ -981,7 +1022,11 @@ def main() -> None:
                                        "interface": args.network_interface,
                                        "listed": not args.private, "approve_joins": args.approve_joins})
     db = Database(storage / "platform" / "stratus.db")
-    with ThreadedServer((args.bind, args.port), ControlHandler) as server:
+    # Bound now (a port already in use fails at once) but listening only once
+    # everything is ready: before that, a member's join attempt was accepted
+    # by the kernel and then left unanswered until it timed out.
+    with ThreadedServer((args.bind, args.port), ControlHandler, bind_and_activate=False) as server:
+        server.server_bind()
         server.token, server.upload_dir, server.max_upload = token, storage / "uploads", args.max_upload_mb * 1024 * 1024
         server.admin_device = args.admin_device
         server.server_name = args.server_name
@@ -1027,6 +1072,9 @@ def main() -> None:
         def terminate(signum, frame): raise SystemExit(0)
 
         signal.signal(signal.SIGTERM, terminate)
+        warning = firewall_warning(args.port, args.discovery_port)
+        if warning: print(warning, flush=True)
+        server.server_activate()
         try: server.serve_forever()
         finally:
             discovery_stop.set(); server.stop_discovery(); server.cancel_move()

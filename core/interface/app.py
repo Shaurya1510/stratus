@@ -830,38 +830,6 @@ class GroupCreator(ModalScreen[dict | None]):
 
 
 
-class ShareWith(ModalScreen[dict | None]):
-    """Choose the friends and groups a file is for. Only they can open it."""
-
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-
-    def __init__(self, friends: list[dict], groups: list[dict]):
-        super().__init__(); self.friends, self.groups = friends, groups
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="group-creator"):
-            yield Label("SHARE WITH", classes="modal-title")
-
-            options = [(f"@ {item['display_name']}", "friend:" + item["id"], False) for item in self.friends]
-            options += [(f"# {item['name']}", "group:" + item["id"], False) for item in self.groups]
-            yield tipped(SelectionList(*options, id="share-targets"),
-                         "Only the people ticked here and you can open the file; not even the host can.")
-            with Horizontal(classes="modal-buttons"):
-                yield Button("Share", id="share", variant="success"); yield Button("Cancel", id="cancel")
-
-    @on(Button.Pressed)
-    def pressed(self, event: Button.Pressed) -> None:
-        event.stop()
-        if event.button.id == "cancel": self.dismiss(None); return
-        chosen = list(self.query_one("#share-targets", SelectionList).selected)
-        if not chosen: self.app.notify("Tick at least one friend or group", severity="error"); return
-        friends = [item for item in self.friends if "friend:" + item["id"] in chosen]
-        groups = [item for item in self.groups if "group:" + item["id"] in chosen]
-        self.dismiss({"friends": friends, "groups": groups})
-
-    def action_cancel(self) -> None: self.dismiss(None)
-
-
 class LogViewer(ModalScreen[None]):
     """Live application log. Refreshes itself without closing."""
 
@@ -1566,9 +1534,8 @@ class DrivePane(Horizontal):
     #drive-actions2 { height: 3; padding: 0 2 1 2; }
     #file-path { width: 1fr; }
     #search { width: 1fr; }
-    #drive-scope { width: 26; margin: 0 0 0 1; }
+    #drive-target { width: auto; max-width: 40; height: 3; content-align: left middle; padding: 0 1; color: #a99dff; }
     #drive-actions Button, #drive-actions2 Button { width: 14; margin: 0 0 0 1; }
-    #drive-scope { width: 34; }
     #files { height: 1fr; margin: 0 2 1 2; }
     """
 
@@ -1598,10 +1565,9 @@ class DrivePane(Horizontal):
             with Horizontal(id="drive-actions"):
                 yield Input(placeholder="~/Documents/file.pdf", id="file-path")
                 yield Button("Browse…", id="browse-file")
-                yield Select(
-                    (("Only me (My drive)", "private"), ("Everyone on this server", "public"),
-                     ("Friends / groups I choose…", "shared")),
-                    value="private", allow_blank=False, id="drive-scope")
+                # No separate destination menu: an upload goes to whatever is
+                # open in the left panel, and this label says which.
+                yield Static("", id="drive-target")
                 yield Button("Upload", id="upload", variant="success")
             with Horizontal(id="drive-actions2"):
                 yield Input(placeholder="Search decrypted filenames…", id="search")
@@ -1713,7 +1679,7 @@ class DrivePane(Horizontal):
     def choose_view(self, event: OptionList.OptionSelected) -> None:
         if event.option.id is None: return
         self.view = self.views[int(event.option.id)]
-        self.update_scope_choices()
+        self.update_target_label()
         self.render_files(self.rows)
 
     def space_name(self) -> str:
@@ -1724,15 +1690,21 @@ class DrivePane(Horizontal):
             return group["name"] if group else ""
         return ""
 
-    def update_scope_choices(self) -> None:
-        """In a friend's or group's space, uploads go into that space by default."""
-        scope = self.query_one("#drive-scope", Select)
-        options = [("Only me (My drive)", "private"), ("Everyone on this server", "public"),
-                   ("Friends / groups I choose…", "shared")]
-        name = self.space_name()
-        if name: options.insert(0, (f"Into {'@' if self.view['kind'] == 'friend' else '#'} {name}", "space"))
-        scope.set_options(options)
-        scope.value = "space" if name else "private"
+    def upload_target(self) -> tuple[str, str]:
+        """Where an upload goes: the place open in the left panel, as (kind, label).
+
+        kind is "private" (My drive), "public" (Everyone), "friend" or "group".
+        """
+        kind = self.view["kind"]
+        if kind == "public": return "public", "Everyone on this server"
+        if kind == "friend": return "friend", f"@ {self.person_name(self.view.get('id'))}"
+        if kind == "group": return "group", f"# {self.space_name() or 'group'}"
+        return "private", "My drive (only me)"
+
+    def update_target_label(self) -> None:
+        try: label = self.query_one("#drive-target", Static)
+        except Exception: return
+        label.update(f"Uploading to: {escape(self.upload_target()[1])}")
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -1780,6 +1752,7 @@ class DrivePane(Horizontal):
         self.rows = rows
         self.render_views()
         self.render_quota()
+        self.update_target_label()
 
         title, explanation = self.view_heading()
         needle = self.filter.lower()
@@ -1792,7 +1765,7 @@ class DrivePane(Horizontal):
 
         head = self.query_one("#drive-head", Static)
         head.update(f"[bold #a99dff]{title}[/]  [dim]{len(shown)} file(s)[/]{INFO}")
-        head.tooltip = f"{explanation}\nType or browse to a file, choose who it is for, then Upload."
+        head.tooltip = f"{explanation}\nType or browse to a file, then Upload: it goes to the place chosen on the left."
 
         table = self.query_one(DataTable); table.clear()
         for item, name in shown:
@@ -1840,41 +1813,18 @@ class DrivePane(Horizontal):
         source = local_path(self.query_one("#file-path", Input).value)
         if not source.is_file(): self.app.notify("Drop or paste a valid file path", severity="error"); return
         if source.stat().st_size > MAX_TRANSFER_BYTES: self.app.notify("Encrypted uploads are limited to 10 MB in this MVP", severity="error"); return
-        scope = str(self.query_one("#drive-scope", Select).value)
-        if scope == "space":
-            if self.view["kind"] == "friend":
-                friend = next((item for item in self.friends if item["id"] == self.view.get("id")), None)
-                if not friend: self.app.notify("That friend is no longer on your list", severity="error"); return
-                self.send_file(source, "shared", {"friends": [friend], "groups": []})
-            else:
-                group = next((item for item in self.groups if item["id"] == self.view.get("id")), None)
-                if not group: self.app.notify("You are no longer in that group", severity="error"); return
-                self.send_file(source, "shared", {"friends": [], "groups": [group]})
-            return
-        if scope == "shared": self.pick_share(source)
-        elif scope == "direct": self.pick_person(source)
-        elif scope == "group": self.pick_group(source)
-        else: self.send_file(source, scope, None)
-
-    def pick_share(self, source: Path) -> None:
-        friends = [item for item in self.friends if item.get("relation") == "friend"]
-        groups = as_list(cached_call(self.client, "groups"))
-        if not friends and not groups:
-            self.app.notify("Add a friend (Friends) or make a group (Chats) first", severity="warning"); return
-        self.app.push_screen(ShareWith(friends, groups), lambda chosen: self.send_file(source, "shared", chosen) if chosen else None)
-
-    def pick_person(self, source: Path) -> None:
-        me = (getattr(self.client, "identity", {}) or {}).get("id")
-        people = [item for item in as_list(cached_call(self.client, "recipients")) if item.get("id") != me]
-        if not people: self.app.notify("No other devices have joined yet", severity="warning"); return
-        self.app.push_screen(Picker("SEND TO", [(person["display_name"], person) for person in people]),
-                             lambda person: self.send_file(source, "direct", person) if person else None)
-
-    def pick_group(self, source: Path) -> None:
-        groups = as_list(cached_call(self.client, "groups"))
-        if not groups: self.app.notify("Create a group in Chat first", severity="warning"); return
-        self.app.push_screen(Picker("GROUP SPACE", [(group["name"], group) for group in groups]),
-                             lambda group: self.send_file(source, "group:" + group["id"], group) if group else None)
+        kind, _ = self.upload_target()
+        if kind == "friend":
+            friend = next((item for item in self.friends
+                           if item["id"] == self.view.get("id") and item.get("relation") == "friend"), None)
+            if not friend: self.app.notify("That friend is no longer on your list", severity="error"); return
+            self.send_file(source, "shared", {"friends": [friend], "groups": []})
+        elif kind == "group":
+            group = next((item for item in self.groups if item["id"] == self.view.get("id")), None)
+            if not group: self.app.notify("You are no longer in that group", severity="error"); return
+            self.send_file(source, "group:" + group["id"], group)
+        else:
+            self.send_file(source, kind, None)
 
     @work(thread=True, group="drive-upload")
     def send_file(self, source: Path, scope: str, target) -> None:
@@ -2029,6 +1979,20 @@ class AppsPane(Vertical):
     def is_host(self) -> bool:
         return bool(as_dict(getattr(self.client, "whoami", {})).get("is_admin"))
 
+    def ask_is_host(self) -> bool:
+        """Whether this is the host, asking the server when the session does not say.
+
+        The server decides who the host is; a session opened without keeping
+        its "hello" answer would otherwise hide the approvals from the host.
+        """
+        if as_dict(getattr(self.client, "whoami", {})).get("is_admin"): return True
+        try: reply = as_dict(self.client.call("whoami"))
+        except Exception: return False
+        if "is_admin" in reply:
+            try: self.client.whoami = reply
+            except Exception: pass
+        return bool(reply.get("is_admin"))
+
     def live_refresh(self) -> None: self.fetch()
 
     def on_mount(self) -> None:
@@ -2042,14 +2006,19 @@ class AppsPane(Vertical):
 
     @work(thread=True, exclusive=True, group="apps")
     def fetch(self) -> None:
-        try:
-            rows = as_list(self.client.call("apps"))
-            names = {item["id"]: item.get("display_name", "") for item in as_list(cached_call(self.client, "recipients"))}
-        except Exception: return
+        # Each list is fetched on its own: one failing call must not hide the
+        # others (the host's approvals above all).
+        try: rows = as_list(self.client.call("apps"))
+        except Exception: rows = None
+        try: names = {item["id"]: item.get("display_name", "") for item in as_list(cached_call(self.client, "recipients"))}
+        except Exception: names = dict(getattr(self, "names", {}) or {})
         try: requests = as_list(self.client.call("my_requests"))
-        except Exception: requests = []
-        self.call_ui(self.render_rows, [item for item in rows if item.get("owner") != "system"], names, requests)
-        if self.is_host():
+        except Exception: requests = None
+        if rows is not None or requests is not None:
+            self.call_ui(self.render_rows,
+                         [item for item in (rows if rows is not None else self.rows) if item.get("owner") != "system"],
+                         names, requests if requests is not None else list(getattr(self, "requests", []) or []))
+        if self.ask_is_host():
             try: waiting = as_list(self.client.call("deployment_requests"))
             except Exception: waiting = None
             if waiting is not None: self.call_ui(self.render_approvals, waiting)
@@ -2174,7 +2143,11 @@ class AppsPane(Vertical):
                                                 plan["name"], True, "deploy", archive=archive,
                                                 runtime=plan["runtime"], app_name=plan["name"]))
         except Exception as exc:
-            self.notify_thread(f"Could not send {plan['name']}: {exc}"); return
+            # A dialog, not a passing notice: the member must see that the
+            # project never reached the host, and why.
+            self.call_ui(self.app.push_screen, Notice("PROJECT NOT SENT",
+                         f"{plan['name']} did not reach the host, so it will not run.\n\n{escape(str(exc))}"))
+            return
         if result.get("status") == "PENDING_APPROVAL":
             needs = as_dict(result.get("dependencies"))
             fetching = (f"Its {len(needs['packages'])} package(s) are being downloaded now, so it is ready to start "
@@ -2601,6 +2574,9 @@ class WorkspaceScreen(Screen):
                        else reason + ".")
             self.app.call_from_thread(self.server_stopped, message)
             return
+        if "is_admin" in reply:
+            try: self.client.whoami = reply          # the host's role is always the server's latest answer
+            except Exception: pass
         self.app.call_from_thread(self.show_move, reply.get("move"))
         if reply.get("is_admin") and not getattr(self, "network_checked", False):
             # The host can always reach their own server from this laptop, but
@@ -2967,6 +2943,12 @@ class JoinScreen(Screen):
                     # older server, or one given a password a moment ago).
                     self.call_ui(self.ask_password, listed, bool(token)); return
                 message = "The host turned this device away." if "blocked" in str(exc) else f"Could not join: {exc}"
+                if "TimeoutError" in str(exc) or isinstance(exc, TimeoutError):
+                    # Nothing answered at all: a refused connection fails at
+                    # once, so this is almost always a firewall dropping it.
+                    message += (f". Nothing answered on {host}:{port}: check the server is running, and on the "
+                                f"host computer allow it through its firewall (sudo ufw allow {port}/tcp, "
+                                "or ./stratus.sh netcheck --fix).")
                 self.call_ui(self.status, message, "bad")
                 self.call_ui(self.focus_token); return
         label = str((listed or {}).get("name") or "")
@@ -3158,12 +3140,16 @@ class ApprovalsPanel(Vertical):
     def render_rows(self, rows: list[dict]) -> None:
         """Show the waiting projects; tell the host when a new one arrives."""
         ids = {int(item["id"]) for item in rows}
+        if self.known is None and rows:
+            # Projects that were already waiting when this screen opened.
+            self.app.notify(f"{len(rows)} project request(s) waiting for your approval. Review them under "
+                            "Apps (Waiting for your approval) or the dashboard's Project requests.", title="Project request", timeout=12)
         if self.known is not None:
             for item in rows:
                 if int(item["id"]) not in self.known:
                     self.app.notify(f"{item.get('display_name') or 'A member'} wants to run "
                                     f"{item.get('app_name') or 'a project'} on this laptop. Review it under "
-                                    "Project requests.", title="Project request", timeout=12)
+                                    "Apps (Waiting for your approval) or the dashboard's Project requests.", title="Project request", timeout=12)
         self.known = ids
         table = self.query_one(DataTable)
         selected = None
@@ -4142,7 +4128,10 @@ def host_session(server: dict):
     from core.platform.session import Session
     try:
         session = Session("127.0.0.1", int(server.get("port", 5050)), server.get("token", ""), timeout=5)
-        session.call("hello")
+        # Kept on the session: the workspace reads `whoami` to know it is the
+        # host. Dropping it made the host's own workspace look like a member's,
+        # so the projects members sent never showed up for approval.
+        session.whoami = session.call("hello")
         return session
     except Exception:
         return None

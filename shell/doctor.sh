@@ -282,10 +282,15 @@ if have ip; then
                            || check_warn "No active network interfaces besides loopback"
 fi
 
-if have ufw; then
-    firewall="$(ufw status 2>/dev/null | awk 'NR == 1 { print $2 }' || echo unknown)"
-    if [[ "$firewall" == "active" ]]; then
-        if ufw status 2>/dev/null | grep -q "5050"; then
+if have ufw || [[ -f /etc/ufw/ufw.conf ]]; then
+    # Without root `ufw status` prints only an error; that is not "inactive".
+    if [[ $EUID -eq 0 ]]; then ufw_report="$(ufw status 2>/dev/null || true)"
+    else ufw_report="$(sudo -n ufw status 2>/dev/null || true)"; fi
+    firewall="$(awk 'NR == 1 { print $2 }' <<<"$ufw_report")"
+    if [[ -z "$firewall" ]] && grep -qiE '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; then
+        check_warn "Firewall (ufw) is on and its rules need sudo to read; if members' joins time out run: ./stratus.sh netcheck --fix"
+    elif [[ "$firewall" == "active" ]]; then
+        if grep -q "5050" <<<"$ufw_report"; then
             check_pass "Firewall active and port 5050 allowed"
         else
             check_warn "Firewall active but port 5050 is not allowed — run: ./stratus.sh netcheck --fix"
