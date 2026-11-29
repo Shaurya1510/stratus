@@ -27,6 +27,29 @@ def valid_device_id(value: object) -> bool:
     return isinstance(value, str) and bool(DEVICE_ID.match(value)) and value not in {".", ".."}
 
 
+
+ACCESS_MODES = ("private", "shared", "public")
+
+
+def normalise_access(value) -> dict:
+    """A project's access: private (only its owner), shared (chosen friends and groups) or public."""
+    if isinstance(value, str):
+        try: value = json.loads(value)
+        except ValueError: value = {"mode": value}
+    value = value if isinstance(value, dict) else {}
+    mode = value.get("mode") if value.get("mode") in ACCESS_MODES else "public"
+    def ids(key):
+        items = value.get(key) or []
+        return sorted({str(item) for item in items if str(item).strip()})[:200] if isinstance(items, list) else []
+    friends, groups = ids("friends"), ids("groups")
+    if mode != "shared": friends, groups = [], []
+    elif not friends and not groups: mode = "private"
+    return {"mode": mode, "friends": friends, "groups": groups}
+
+
+def access_of(item: dict) -> dict:
+    return normalise_access((item or {}).get("access"))
+
 class Database:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -140,7 +163,12 @@ class Database:
                               ("deployments", "restarts INTEGER NOT NULL DEFAULT 0"),
                               ("deployments", "memory_mb INTEGER NOT NULL DEFAULT 0"),
                               ("deployment_requests", "memory_mb INTEGER NOT NULL DEFAULT 0"),
-                              ("deployments", "last_error TEXT NOT NULL DEFAULT ''")):
+                              ("deployments", "last_error TEXT NOT NULL DEFAULT ''"),
+                              # Who may see and open a project, and the port it
+                              # really listens on behind the access proxy.
+                              ("deployments", "access TEXT NOT NULL DEFAULT '{\"mode\": \"public\"}'"),
+                              ("deployments", "internal_port INTEGER"),
+                              ("deployment_requests", "access TEXT NOT NULL DEFAULT '{\"mode\": \"public\"}'")):
             try: self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
             except sqlite3.OperationalError: pass
         # Limits the owner sets for members: how many may join, how much each
@@ -158,13 +186,64 @@ class Database:
 
     def port_is_reserved(self, port: int) -> bool:
         with self.lock:
-            return self.conn.execute("SELECT 1 FROM deployments WHERE port=?", (port,)).fetchone() is not None
+            return self.conn.execute("SELECT 1 FROM deployments WHERE port=? OR internal_port=?",
+                                     (port, port)).fetchone() is not None
+
+    def set_internal_port(self, deployment_id: str, port: int) -> None:
+        with self.lock:
+            self.conn.execute("UPDATE deployments SET internal_port=? WHERE id=?", (port, deployment_id)); self.conn.commit()
+
+    # ---------------------------------------------------------------- access
+
+    def set_access(self, deployment_id: str, access) -> dict:
+        value = normalise_access(access)
+        with self.lock:
+            self.conn.execute("UPDATE deployments SET access=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                              (json.dumps(value), deployment_id))
+            self.event(deployment_id, "ACCESS", value["mode"]); self.conn.commit()
+        return value
+
+    def set_request_access(self, request_id: int, access) -> dict:
+        value = normalise_access(access)
+        with self.lock:
+            self.conn.execute("UPDATE deployment_requests SET access=? WHERE id=?", (json.dumps(value), request_id))
+            self.conn.commit()
+        return value
+
+    def are_friends(self, first: str, second: str) -> bool:
+        with self.lock:
+            return self.conn.execute("""SELECT 1 FROM friendships WHERE status='ACCEPTED' AND
+                ((requester=? AND addressee=?) OR (requester=? AND addressee=?))""",
+                                     (first, second, second, first)).fetchone() is not None
+
+    def in_group(self, group_id: str, device_id: str) -> bool:
+        with self.lock:
+            return self.conn.execute("SELECT 1 FROM conversation_members WHERE conversation_id=? AND device_id=?",
+                                     (group_id, device_id)).fetchone() is not None
+
+    def can_open(self, device_id: str, item: dict | None, is_admin: bool = False) -> bool:
+        """Whether a person may see a project and open it.
+
+        The host sees everything, the owner their own projects, and built-in
+        ones are for everybody. Otherwise the owner's choice decides, read live:
+        someone dropped from a chosen group, or no longer a friend, loses access
+        at once.
+        """
+        if not item: return False
+        if is_admin or item.get("owner") in {device_id, "system"}: return True
+        access = access_of(item)
+        if access["mode"] == "public": return True
+        if access["mode"] != "shared": return False
+        owner = item.get("owner", "")
+        if device_id in access["friends"] and self.are_friends(owner, device_id): return True
+        return any(self.in_group(group, device_id) and self.in_group(group, owner) for group in access["groups"])
 
     def create(self, values: dict) -> None:
         with self.lock:
             self.conn.execute("""INSERT INTO deployments
-            (id, owner, name, runtime, source_path, data_path, port, start_command, auto_start)
-            VALUES (:id,:owner,:name,:runtime,:source_path,:data_path,:port,:start_command,:auto_start)""", values)
+            (id, owner, name, runtime, source_path, data_path, port, start_command, auto_start, access)
+            VALUES (:id,:owner,:name,:runtime,:source_path,:data_path,:port,:start_command,:auto_start,:access)""",
+                              {**values, "access": json.dumps(normalise_access(values.get("access")))})
             self.event(values["id"], "CREATED", f"runtime={values['runtime']}")
             self.conn.commit()
 

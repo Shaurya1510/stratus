@@ -174,7 +174,7 @@ class ControlHandler(socketserver.BaseRequestHandler):
                  "chat_wait", "chat_messages", "conversations", "chat_overview", "drive_list", "drive_get",
                  "groups", "group_recipients", "friends", "join_requests", "deployment_requests", "review_deployment",
                  "my_usage", "members_usage", "my_requests", "server_settings", "host_info", "app_usage",
-                 "logs", "status"}
+                 "logs", "status", "app_link"}
 
     def dispatch(self, request: dict):
         request_id = str(request.get("request_id") or "")
@@ -296,6 +296,7 @@ class ControlHandler(socketserver.BaseRequestHandler):
                 archive_path.unlink(missing_ok=True); raise
             policy = database.get_policy()
             request_id = database.create_deployment_request(owner, request.get("app_name", "application"), request.get("runtime", ""), len(raw), str(archive_path))
+            database.set_request_access(request_id, request.get("access") or {"mode": "public"})
             if not is_admin and policy["require_approval"]:
                 database.request_stage(request_id, "PENDING")
                 # Start downloading what it needs now, so it is ready when the host approves.
@@ -324,12 +325,34 @@ class ControlHandler(socketserver.BaseRequestHandler):
             for row in rows: row["is_host"] = bool(host_device) and row["id"] == host_device
             return rows
         if action == "apps":
+            from core.platform.database import access_of
             rows = database.list_all()
+            for row in rows: row["access"] = access_of(row); row.pop("internal_port", None)
             if is_admin: return rows
-            # Members see what runs and where to open it, not where it lives on
-            # the host's disk or the exact command and process it runs as.
+            # Members see only the projects shared with them: what runs and
+            # where to open it, never where it lives on the host's disk, the
+            # exact command or process, or whom else it is shared with.
             private = ("source_path", "data_path", "start_command", "pid")
-            return [{key: value for key, value in row.items() if key not in private} for row in rows]
+            visible = [row for row in rows if database.can_open(owner, row)]
+            return [{key: (value if key != "access" or row.get("owner") == owner else {"mode": value["mode"]})
+                     for key, value in row.items() if key not in private} for row in visible]
+        if action == "app_link":
+            # A one-time ticket the app's proxy swaps for a cookie; checked again on every request.
+            item = database.get(str(request.get("id", "")))
+            if not item or not database.can_open(owner, item, is_admin):
+                raise ValueError("that project is not shared with you")
+            proxy = getattr(self.server, "proxy", None)
+            if proxy is None or item.get("owner") == "system":
+                return {"port": item["port"], "path": "/"}
+            if item.get("status") != "RUNNING": raise ValueError("that project is not running")
+            from core.system.proxy import ENTER_PATH
+            return {"port": item["port"], "path": f"{ENTER_PATH}?t={proxy.ticket(owner, item['id'])}"}
+        if action == "set_access":
+            item = database.get(str(request.get("id", "")))
+            if not item: raise ValueError("deployment not found")
+            if not is_admin and item["owner"] != owner:
+                raise ValueError("only the project's owner can change who may open it")
+            return {"id": item["id"], "access": database.set_access(item["id"], request.get("access"))}
         if action == "recipients": return database.encryption_recipients(request.get("device_ids"))
         if action == "chat_send":
             message_id = platform_api.send_message(database, request["conversation_id"], owner, request.get("payload") or {})
@@ -549,7 +572,8 @@ class ThreadedServer(socketserver.ThreadingTCPServer):
                     manager.lan_address = self.lan_address
                     result = manager.deploy(pending["device_id"], archive_path, pending["app_name"], progress=stage,
                                             memory_mb=int(pending.get("memory_mb") or 0),
-                                            prefetched=fetched.folder if fetched else None)
+                                            prefetched=fetched.folder if fetched else None,
+                                            access=pending.get("access"))
                 database.request_stage(request_id, "RUNNING", time.monotonic() - clock["at"], note="",
                                        deployment_id=result.get("id"))
                 print(f"Project {pending['app_name']} is running on port {result.get('port')}", flush=True)
@@ -1039,6 +1063,12 @@ def main() -> None:
         from core.system import runtimes
         runtimes.apply_path()
         server.manager = DeploymentManager(storage, db, args.port_min, args.port_max)
+        # Members open projects through this proxy, which checks each request
+        # against the project's access; the projects listen on 127.0.0.1.
+        from core.system.proxy import AppProxy
+        server.proxy = AppProxy(lambda device, deployment_id: db.can_open(
+            device, db.get(deployment_id), is_admin=bool(server.admin_device) and device == server.admin_device))
+        server.manager.proxy = server.proxy
         shutil.rmtree(server.staging_root(), ignore_errors=True)   # downloads left by a server that was stopped
         # Everything runs in the terminal; browser versions of Chat and Drive
         # left by an older Stratus are removed.
@@ -1081,6 +1111,7 @@ def main() -> None:
             # The apps stop with the server; otherwise they keep running with nobody managing them.
             try: print(f"Stopped {server.manager.stop_all()} app(s)", flush=True)
             except Exception as exc: print(f"Could not stop the apps: {exc}", flush=True)
+            server.proxy.close_all()
             db.close()
 
 

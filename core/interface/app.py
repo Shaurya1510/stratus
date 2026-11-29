@@ -924,6 +924,90 @@ def check_project(project: Path) -> dict:
             "files": len(files), "size": size, "problems": problems, "notes": notes}
 
 
+PROJECT_ACCESS_CHOICES = (("Private: only me", "private"),
+                  ("Private + friends / groups I choose", "shared"),
+                  ("Public: everyone on this server", "public"))
+
+
+def project_access_label(access) -> str:
+    access = as_dict(access)
+    mode = access.get("mode", "public")
+    if mode == "private": return "only owner"
+    if mode == "shared":
+        count = len(access.get("friends") or []) + len(access.get("groups") or [])
+        return f"chosen ({count})" if count else "chosen"
+    return "everyone"
+
+
+class AccessChooser(Vertical):
+    """Who may see and open a project: only its owner, chosen friends and groups, or everyone."""
+
+    DEFAULT_CSS = """
+    AccessChooser { height: auto; }
+    AccessChooser #access-mode { width: 1fr; }
+    AccessChooser #access-targets { height: 6; display: none; }
+    """
+
+    def __init__(self, friends: list[dict], groups: list[dict], current: dict | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self.friends, self.groups = friends or [], groups or []
+        self.current = as_dict(current) or {"mode": "public"}
+
+    def compose(self) -> ComposeResult:
+        chosen = {"friend:" + item for item in self.current.get("friends") or []} | \
+                 {"group:" + item for item in self.current.get("groups") or []}
+        yield Select(PROJECT_ACCESS_CHOICES, value=self.current.get("mode") if self.current.get("mode") in
+                     {"private", "shared", "public"} else "public", allow_blank=False, id="access-mode")
+        options = [(f"@ {item['display_name']}", "friend:" + item["id"], "friend:" + item["id"] in chosen)
+                   for item in self.friends]
+        options += [(f"# {item['name']}", "group:" + item["id"], "group:" + item["id"] in chosen) for item in self.groups]
+        yield SelectionList(*options, id="access-targets")
+
+    def on_mount(self) -> None: self.show_targets()
+
+    @on(Select.Changed, "#access-mode")
+    def show_targets(self) -> None:
+        self.query_one("#access-targets").display = self.query_one("#access-mode", Select).value == "shared"
+
+    def value(self) -> dict | None:
+        """The chosen access, or None when "chosen" was picked with nobody ticked."""
+        mode = str(self.query_one("#access-mode", Select).value)
+        if mode != "shared": return {"mode": mode, "friends": [], "groups": []}
+        ticked = list(self.query_one("#access-targets", SelectionList).selected)
+        friends = [item[7:] for item in ticked if item.startswith("friend:")]
+        groups = [item[6:] for item in ticked if item.startswith("group:")]
+        if not friends and not groups: return None
+        return {"mode": "shared", "friends": friends, "groups": groups}
+
+
+class AccessDialog(ModalScreen[dict | None]):
+    """Change who may see and open one of your projects."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, name: str, friends: list[dict], groups: list[dict], current: dict | None):
+        super().__init__(); self.project, self.friends, self.groups, self.current = name, friends, groups, current
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="group-creator"):
+            yield Label(f"WHO MAY OPEN {self.project.upper()}", classes="modal-title")
+            yield hint("Access", "Only the people allowed here see it in Apps and can open it. Its files are never "
+                                 "shared, only the running project.")
+            yield AccessChooser(self.friends, self.groups, self.current)
+            with Horizontal(classes="modal-buttons"):
+                yield Button("Save", id="save", variant="success"); yield Button("Cancel", id="cancel")
+
+    @on(Button.Pressed)
+    def pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "cancel": self.dismiss(None); return
+        value = self.query_one(AccessChooser).value()
+        if value is None: self.app.notify("Tick at least one friend or group", severity="error"); return
+        self.dismiss(value)
+
+    def action_cancel(self) -> None: self.dismiss(None)
+
+
 class DeployDialog(ModalScreen[tuple | None]):
     """Run a project: pick a folder or a .zip, read what Stratus detected, send it."""
 
@@ -936,8 +1020,9 @@ class DeployDialog(ModalScreen[tuple | None]):
     #manifest-preview { height: auto; max-height: 16; }
     """
 
-    def __init__(self, limit_mb: int = 0):
+    def __init__(self, limit_mb: int = 0, friends: list[dict] | None = None, groups: list[dict] | None = None):
         super().__init__(); self.limit_mb = limit_mb; self.candidates: list[dict] = []
+        self.friends, self.groups = friends or [], groups or []
         self.unpacked: dict[str, Path] = {}       # zip path -> where it was unpacked
 
     def folder_for(self, raw: str) -> Path:
@@ -965,6 +1050,10 @@ class DeployDialog(ModalScreen[tuple | None]):
             yield OptionList(id="candidate-list")
             with VerticalScroll():
                 yield Static("", id="manifest-preview")
+            yield hint("Who may open it", "Private: only you. Chosen: you and the friends and groups you tick. "
+                                          "Public: everyone on this server. You can change it later (Apps → Access…). "
+                                          "Nobody but the host ever gets its files.")
+            yield AccessChooser(self.friends, self.groups, {"mode": "public"})
             with Horizontal(classes="modal-buttons"):
                 yield Button("Send to the host", id="deploy-now", variant="success"); yield Button("Cancel", id="cancel")
 
@@ -1051,7 +1140,9 @@ class DeployDialog(ModalScreen[tuple | None]):
         except Exception as exc: self.app.notify(str(exc), severity="error"); return
         if report["problems"]:
             self.app.notify("; ".join(report["problems"]), severity="error"); return
-        plan = dict(report["plan"], name=self.project_name())
+        access = self.query_one(AccessChooser).value()
+        if access is None: self.app.notify("Tick at least one friend or group, or choose another option", severity="error"); return
+        plan = dict(report["plan"], name=self.project_name(), access=access)
         self.dismiss((project, plan))
 
     def project_name(self) -> str:
@@ -1965,7 +2056,8 @@ class AppsPane(Vertical):
             yield Button("Open", id="open", variant="success")
             yield Button("Run a project…", id="deploy", variant="primary")
             yield Button("Start", id="start"); yield Button("Stop", id="stop")
-            yield Button("Logs", id="logs"); yield Button("Remove", id="remove", variant="error")
+            yield Button("Logs", id="logs"); yield Button("Access…", id="access")
+            yield Button("Remove", id="remove", variant="error")
         yield DataTable(id="apps", cursor_type="row", zebra_stripes=True)
         yield TransferMeter(id="apps-transfer")
         yield hint("My projects", "Each stage with its time. Select one and press Enter for its link, or for what went wrong.")
@@ -1996,7 +2088,7 @@ class AppsPane(Vertical):
     def live_refresh(self) -> None: self.fetch()
 
     def on_mount(self) -> None:
-        self.query_one("#apps", DataTable).add_columns("Application", "Owner", "Status", "Address", "Runtime", "Problem")
+        self.query_one("#apps", DataTable).add_columns("Application", "Owner", "Status", "Address", "Runtime", "Problem", "Access")
         self.query_one("#my-requests", DataTable).add_columns("Project", "Pipeline", "Link or problem")
         self.requests: list[dict] = []
         self.seen_status: dict[int, str] = {}
@@ -2038,7 +2130,8 @@ class AppsPane(Vertical):
             mark = {"RUNNING": "[#7ee2a8]● running[/]", "STOPPED": "[#7d86a8]○ stopped[/]"}.get(status, f"[#ffcf7a]▲ {status.lower()}[/]")
             table.add_row(item.get("name", ""), names.get(item.get("owner"), "a member"), mark,
                           f"http://{host}:{item.get('port', '')}", item.get("runtime", ""),
-                          escape(first_line(item.get("last_error")))[:70], key=item.get("id"))
+                          escape(first_line(item.get("last_error")))[:70], project_access_label(item.get("access")),
+                          key=item.get("id"))
         if selected:
             for index, item in enumerate(rows):
                 if item.get("id") == selected: table.move_cursor(row=index); break
@@ -2077,11 +2170,8 @@ class AppsPane(Vertical):
     def request_chosen(self, event: DataTable.RowSelected) -> None:
         try: item = self.requests[int(str(event.row_key.value))]
         except (ValueError, IndexError, TypeError): return
-        if item.get("status") == "RUNNING" and item.get("port"):
-            from core.system.network import browser_host
-            url = f"http://{browser_host(getattr(self.client, 'host', '127.0.0.1'))}:{item['port']}"
-            opened = open_in_browser(url)
-            self.app.notify(f"Opened {url}" if opened else f"Open {url} in a browser", timeout=8)
+        if item.get("status") == "RUNNING" and item.get("port") and item.get("deployment_id"):
+            self.open_link(item["deployment_id"])
         elif item.get("note"):
             self.app.push_screen(Notice(f"{item.get('app_name', 'PROJECT').upper()}: WHAT WENT WRONG", escape(str(item["note"]))))
         else:
@@ -2094,11 +2184,20 @@ class AppsPane(Vertical):
         if button == "deploy":
             try: limit = int(as_dict(cached_call(self.client, "policy")).get("max_memory_mb", 0))
             except Exception: limit = 0
-            self.app.push_screen(DeployDialog(limit), self.send_project); return
+            friends, groups = self.friends_and_groups()
+            self.app.push_screen(DeployDialog(limit, friends, groups), self.send_project); return
         if button == "open": self.open_app(); return
         if button == "logs": self.action_logs(); return
         item = self.selected_row()
         if not item: self.app.notify("Select an application first", severity="warning"); return
+        if button == "access":
+            me = (getattr(self.client, "identity", {}) or {}).get("id")
+            if item.get("owner") != me and not self.is_host():
+                self.app.notify("Only the project's owner can change who may open it", severity="warning"); return
+            friends, groups = self.friends_and_groups()
+            self.app.push_screen(AccessDialog(item.get("name", "project"), friends, groups, as_dict(item.get("access"))),
+                                 lambda access: self.change_access(item["id"], access) if access else None)
+            return
         if button == "remove":
             self.app.push_screen(Confirm("REMOVE APPLICATION", f"Stop {item['name']} and delete it with its data?", "Remove"),
                                  lambda yes: self.control_app("remove_app", item["id"]) if yes else None)
@@ -2113,6 +2212,32 @@ class AppsPane(Vertical):
         except Exception as exc: self.notify_thread(str(exc))
         self.call_ui(self.fetch)
 
+    def friends_and_groups(self) -> tuple[list[dict], list[dict]]:
+        try: friends = [item for item in as_list(self.client.call("friends")) if item.get("relation") == "friend"]
+        except Exception: friends = []
+        try: groups = as_list(cached_call(self.client, "groups"))
+        except Exception: groups = []
+        return friends, groups
+
+    @work(thread=True, group="apps-control")
+    def change_access(self, deployment_id: str, access: dict) -> None:
+        try:
+            self.client.call("set_access", id=deployment_id, access=access)
+            self.notify_thread(f"Now open to: {project_access_label(access)}", "information")
+        except Exception as exc: self.notify_thread(str(exc))
+        self.call_ui(self.fetch)
+
+    @work(thread=True, group="apps-open")
+    def open_link(self, deployment_id: str) -> None:
+        """Ask the server for this person's own link (it checks access), then open it."""
+        from core.system.network import browser_host
+        try: link = as_dict(self.client.call("app_link", id=deployment_id))
+        except Exception as exc: self.notify_thread(f"Could not open it: {exc}"); return
+        url = f"http://{browser_host(getattr(self.client, 'host', '127.0.0.1'))}:{link.get('port')}{link.get('path', '/')}"
+        opened = open_in_browser(url)
+        self.notify_thread(f"Opened {url.split('?')[0]}" if opened else f"Open {url} in a browser (the link works once)",
+                           "information")
+
     def action_logs(self) -> None:
         item = self.selected_row()
         if not item: self.app.notify("Select an application first", severity="warning"); return
@@ -2122,10 +2247,7 @@ class AppsPane(Vertical):
         item = self.selected_row()
         if not item: self.app.notify("Select an application first", severity="warning"); return
         if item.get("status") != "RUNNING": self.app.notify("That application is not running", severity="warning"); return
-        from core.system.network import browser_host
-        url = f"http://{browser_host(getattr(self.client, 'host', '127.0.0.1'))}:{item.get('port', '')}"
-        opened = open_in_browser(url)
-        self.app.notify(f"Opened {url}" if opened else f"Open {url} in a browser", timeout=8)
+        self.open_link(item["id"])
 
     # ----------------------------------------------------------- sending one
 
@@ -2141,7 +2263,8 @@ class AppsPane(Vertical):
             archive = base64.b64encode(bundle_project(project)).decode("ascii")
             result = as_dict(call_with_progress(self.app, self.client, self.query_one("#apps-transfer", TransferMeter),
                                                 plan["name"], True, "deploy", archive=archive,
-                                                runtime=plan["runtime"], app_name=plan["name"]))
+                                                runtime=plan["runtime"], app_name=plan["name"],
+                                                access=plan.get("access") or {"mode": "public"}))
         except Exception as exc:
             # A dialog, not a passing notice: the member must see that the
             # project never reached the host, and why.

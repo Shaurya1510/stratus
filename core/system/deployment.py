@@ -209,8 +209,31 @@ class DeploymentManager:
         self._box: str | None = None
         import threading
         self._port_lock = threading.Lock()
+        # Set by the server: the access proxy members open projects through.
+        # Without it (tools, tests) projects listen on their public port.
+        self.proxy = None
         for name in ("deployments", "app-data", "uploads", "logs", "backups"):
             (self.storage / name).mkdir(parents=True, exist_ok=True)
+
+    # Behind the proxy a project really listens on 127.0.0.1, this far above its public port.
+    INTERNAL_OFFSET = 1000
+
+    def proxied(self, item: dict) -> bool:
+        return self.proxy is not None and item.get("owner") != "system"
+
+    def listen_port(self, item: dict) -> int:
+        """The port the project's own process listens on."""
+        return int(item.get("internal_port") or 0) if self.proxied(item) else int(item["port"])
+
+    def _allocate_internal_port(self, item: dict) -> int:
+        with self._port_lock:
+            for port in range(self.port_min + self.INTERNAL_OFFSET, self.port_max + self.INTERNAL_OFFSET + 1):
+                if self.database.port_is_reserved(port): continue
+                with socket.socket() as probe:
+                    if probe.connect_ex(("127.0.0.1", port)) != 0:
+                        self.database.set_internal_port(item["id"], port)
+                        return port
+        raise RuntimeError("no free internal application port available")
 
     def _allocate_port(self) -> int:
         for port in range(self.port_min, self.port_max + 1):
@@ -226,7 +249,7 @@ class DeploymentManager:
         return int(item.get("memory_mb") or 0) or int(self.database.get_policy().get("max_memory_mb", 256))
 
     def deploy(self, owner: str, archive: Path, app_name: str = "", progress=None, memory_mb: int = 0,
-               prefetched: Path | None = None) -> dict:
+               prefetched: Path | None = None, access=None) -> dict:
         """Unpack, build, start and health-check a project.
 
         `progress(stage)` is told as it moves through BUILDING, STARTING and
@@ -267,7 +290,8 @@ class DeploymentManager:
         # Two approvals at once must not be handed the same port.
         with self._port_lock:
             port = self._allocate_port()
-            values = {"id": deployment_id, "owner": owner, "name": manifest["name"], "runtime": manifest["runtime"], "source_path": str(source), "data_path": str(data), "port": port, "start_command": manifest["start"], "auto_start": int(manifest.get("auto_start", "false").lower() == "true")}
+            values = {"id": deployment_id, "owner": owner, "name": manifest["name"], "runtime": manifest["runtime"], "source_path": str(source), "data_path": str(data), "port": port, "start_command": manifest["start"], "auto_start": int(manifest.get("auto_start", "false").lower() == "true"),
+                      "access": access}
             self.database.create(values)
         if memory_mb: self.database.set_app_memory(deployment_id, memory_mb)
         owner_deployments = self.storage / "users" / owner / "deployments"
@@ -438,11 +462,15 @@ class DeploymentManager:
             raise subprocess.CalledProcessError(completed.returncode, command)
 
     def environment(self, item: dict) -> dict:
+        port = self.listen_port(item)
+        # Behind the access proxy the app listens on this laptop only; members
+        # reach it through the proxy. Without it, on every address.
+        host = "127.0.0.1" if self.proxied(item) else "0.0.0.0"
         env = {
-            "PORT": str(item["port"]),
-            # Many frameworks read these; they make the app reachable by other devices.
-            "HOST": "0.0.0.0", "FLASK_RUN_HOST": "0.0.0.0", "FLASK_RUN_PORT": str(item["port"]),
-            "SERVER_PORT": str(item["port"]),
+            "PORT": str(port),
+            # Many frameworks read these.
+            "HOST": host, "FLASK_RUN_HOST": host, "FLASK_RUN_PORT": str(port),
+            "SERVER_PORT": str(port),
             "STRATUS_DATA_DIR": item["data_path"],
             "HOME": item["data_path"],
             "NODE_ENV": "production",
@@ -522,9 +550,17 @@ class DeploymentManager:
         if not item:
             raise ValueError("deployment not found")
         if self.status_is_live(item):
+            if self.proxied(item) and item.get("internal_port"):
+                try: self.proxy.ensure(deployment_id, int(item["port"]), int(item["internal_port"]))
+                except OSError: pass
             return item
         root = Path(item["source_path"]).parent
-        command = item["start_command"].replace("$PORT", str(item["port"]))
+        if self.proxied(item) and not item.get("internal_port"):
+            item = dict(item, internal_port=self._allocate_internal_port(item))
+        command = item["start_command"].replace("$PORT", str(self.listen_port(item)))
+        if self.proxied(item):
+            # Commands Stratus writes ask for every address; behind the proxy only this laptop.
+            command = command.replace("0.0.0.0", "127.0.0.1")
         runtime_log = root / "runtime.log"
         env = self.environment(item)
         guest = item["owner"] != "system"
@@ -546,6 +582,15 @@ class DeploymentManager:
             self.database.update_state(deployment_id, "FAILED", None, "STOPPED")
             self.database.set_app_error(deployment_id, problem)
             raise RuntimeError(problem)
+        if self.proxied(item):
+            try: self.proxy.ensure(deployment_id, int(item["port"]), self.listen_port(item))
+            except OSError as error:
+                try: self.stop(deployment_id)
+                except Exception: pass
+                message = f"Could not open the project's port {item['port']} for members: {error}"
+                self.database.update_state(deployment_id, "FAILED", None, "STOPPED")
+                self.database.set_app_error(deployment_id, message)
+                raise RuntimeError(message) from None
         self.database.update_state(deployment_id, "RUNNING", pid, "RUNNING")
         self.database.set_app_error(deployment_id, "")
         return self.database.get(deployment_id) or item
@@ -557,7 +602,7 @@ class DeploymentManager:
     def health_check(self, item: dict, pid: int, runtime_log: Path) -> str:
         """Wait for the app to answer HTTP on its port. Returns "" or what went wrong."""
         import urllib.error, urllib.request
-        port = int(item["port"])
+        port = self.listen_port(item)
         deadline = time.monotonic() + self.HEALTH_TIMEOUT
         while time.monotonic() < deadline:
             if not linux.process_exists(pid) and not (item["owner"] != "system" and self.sandboxed and sandbox.is_active(item["id"])):
@@ -574,6 +619,15 @@ class DeploymentManager:
                         "Stratus runs web apps: it should serve HTTP.") + tail_note(runtime_log)
             if status >= 500:
                 return f"The app answered with an error ({status}) on its home page." + tail_note(runtime_log)
+            if self.proxied(item):
+                if self.lan_address and not self.lan_address.startswith("127."):
+                    try:
+                        with socket.create_connection((self.lan_address, port), timeout=1): pass
+                        self.note(runtime_log, f"WARNING: the app listens on every address, so port {port} can be "
+                                               "reached directly, past the access check. Make it listen on the HOST "
+                                               "environment variable (127.0.0.1).")
+                    except OSError: pass
+                return ""
             if self.lan_address and not self.lan_address.startswith("127."):
                 try:
                     with socket.create_connection((self.lan_address, port), timeout=2): pass
@@ -645,6 +699,7 @@ class DeploymentManager:
         item = self.database.get(deployment_id)
         if not item:
             raise ValueError("deployment not found")
+        if self.proxy is not None: self.proxy.close(deployment_id)
         if self.sandboxed: sandbox.stop_unit(deployment_id)
         pid = item["pid"]
         if pid and Path(f"/proc/{pid}").exists():
